@@ -80,7 +80,7 @@ PYTHONDONTWRITEBYTECODE=1 ctest --test-dir backend/build/current --output-on-fai
 
 ## 下一节点与提交
 
-记录中的三个后续节点（参数变体、generate/数组层级展开、函数体读写依赖）、逻辑块归属、布局写入、布局按参数独立、布局改为模块变体级文档、以及同步复位与使能均已完成并提交。CoralNPU 的 83 个设计文件已通过清单校验，`Aligner`、`MultiFifo`、`handshake_ff`、`edff`、`cdffr` 已通过 RTL 语义验收。后续按路线图推进：结构化类型、VS Code 前端；规格待确认项（常用编译选项范围、顶层参数缺省处理、同步复位的有效极性）仍需用户裁定。
+记录中的三个后续节点（参数变体、generate/数组层级展开、函数体读写依赖）、逻辑块归属、布局写入、布局按参数独立、布局改为模块变体级文档、以及同步复位与使能均已完成并提交。CoralNPU 的 83 个设计文件已通过清单校验，`Aligner`、`MultiFifo`、`handshake_ff`、`edff`、`cdffr` 已通过 RTL 语义验收。`packed struct` 的整体级建模已可用（类型名、总位宽、端口与线网发布、读写关系均经手工探测确认正确，但**尚无回归测试覆盖**），成员级视图经用户裁定**暂缓**，调研结论与实现方案已存档于 [STRUCT_TYPES_DESIGN.md](<STRUCT_TYPES_DESIGN.md>)，恢复时不必重新调研。后续按路线图推进：识别 v list 中的常用编译选项、VS Code 前端；规格待确认项（常用编译选项范围、顶层参数缺省处理、同步复位的有效极性）仍需用户裁定。
 
 ### 布局的已定语义与待确认项
 
