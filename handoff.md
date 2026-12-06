@@ -2,7 +2,7 @@
 
 ## 当前节点
 
-后端已完成「启动与查询」「信号分析」「重解析与持久化」「预处理与头文件快照」「参数变体查询」「复杂层级与 generate 展开」「函数体内读写依赖」和「逻辑块归属」验收。服务端默认使用 Slang C++ 12.2.0 分析 RTL，只读源文件；Release 严格告警构建通过 11/11 组 CTest，离线输入构建通过 1/1 组测试。[规格](<SPEC.md>) · [架构](<BACKEND_ARCHITECTURE.md>) · [路线图](<ROADMAP.md>)
+后端已完成「启动与查询」「信号分析」「重解析与持久化」「预处理与头文件快照」「参数变体查询」「复杂层级与 generate 展开」「函数体内读写依赖」「逻辑块归属」和「实例与线网的布局写入」验收。服务端默认使用 Slang C++ 12.2.0 分析 RTL，只读源文件；Release 严格告警构建通过 12/12 组 CTest，离线输入构建通过 1/1 组测试。[规格](<SPEC.md>) · [架构](<BACKEND_ARCHITECTURE.md>) · [路线图](<ROADMAP.md>)
 
 ## 后端接口
 
@@ -20,6 +20,7 @@
 | `PATCH /api/modules/<name>/logic-blocks/<block>` | 改名、改父级（`null` 为顶层）或设置/清空布局。 |
 | `DELETE /api/modules/<name>/logic-blocks/<block>` | 删除逻辑块，其子块上移到被删块的父级。 |
 | `PUT /api/modules/<name>/logic-blocks/<block>/members` | 以 `{"members":[{"kind","name"}]}` 整体替换成员集合。 |
+| `PUT /api/modules/<name>/layout` | 写入实例与线网布局，接受 `{"instances":{名称:布局},"nets":{名称:布局}}`，成功返回 `200`。 |
 
 模块查询可附加参数覆盖，如 `GET /api/modules/Aligner?N=4`。分析阶段发布默认参数 body 与设计中出现的每个不同参数组合 body，按参数映射去重；查询只在这些已发布变体中选择。给出的参数名必须存在于该模块的已发布变体（否则 `400`），取值按接口返回文本精确匹配，不做数值归一化；省略的参数不约束，命中多个变体返回 `400`，无命中返回 `404`。模块与实例响应都携带参数映射，实例的参数可直接用于查询其目标模块。
 
@@ -29,13 +30,15 @@
 
 逻辑块与归属只由 REST 定义，SQLite 是唯一权威来源；后端不读取、也不写回 RTL 中的任何注释。逻辑块属于某个模块的参数变体，可嵌套，成员可为实例（含层级名）、功能块或子逻辑块。重解析按模块变体与逻辑块名重新绑定，逻辑块和布局保留，消失的成员从归属中移除。模块图响应同时返回 `logic_blocks`。
 
+实例与线网的布局经 `PUT /api/modules/<name>/layout` 写入，键是展平后的层级名（如 `g[0].u`、`arr[0]`）。写入是合并语义：只写请求体出现的名称，值为 JSON 对象则原样存储，`null` 则清空；`instances` 或 `nets` 为 `null` 表示不改动该类。整个请求在一个事务内提交，任一名称不存在于当前模块图即返回 `404` 且不写入任何数据。布局值对后端不透明，只校验为对象或 `null`，内部字段由前端与数据库约定。写入只改 `layout_json`，不改变任何解析字段也不触碰源码。查询串的参数覆盖与 `GET /api/modules/<name>` 同源：`PUT ?W=4` 写 W=4 那一行，`GET ?W=4` 读同一行；默认 `GET` 读默认行。变体间的布局共享发生在发布期，启动与重解析按模块名与名称用 `MAX(layout_json)` 收敛一次后写到每个变体行。[布局写入](<backend/src/storage/storage.cpp>) · [路由](<backend/src/http/server.cpp>)
+
 v list 除源码路径外支持 `+incdir+` 与 `+define+`，可写多处及 `NAME=VALUE` 形式。相对路径以启动目录为基准，错误带清单行号，启动失败时不创建数据库。Slang 实际读取的头文件会作为源码快照发布；未被引用的头文件不入库。[清单解析](<backend/src/project/filelist.cpp>) · [Slang 适配](<backend/src/analysis/slang_project.cpp>)
 
 重解析成功后共同更新数据库内容与内存快照。格式无效返回 `400`，文件不在项目中返回 `404`，读取或分析失败返回 `422`，写入失败返回 `500`。失败后继续提供上一次的已提交结果。单文件重解析会重读指定文件与已登记头文件，其余源码使用已发布快照，并接纳新发现的可达头文件，使结果与同盘洁净启动一致。[项目服务](<backend/src/app/project_service.cpp>)
 
 ## 数据与验证
 
-SQLite 使用 `user_version=5`。`modules` 按模块名与参数映射区分变体，`is_default` 标记默认视图；`instances.target_parameters` 记录目标 body 的参数映射，用于绑定目标变体。`logic_blocks` 按模块变体与名称保存逻辑块，`logic_block_members` 记录实例、功能块和子逻辑块的归属；逻辑块的父级就是成员表中指向它的 `logic_block` 行，只有这一份真相，部分唯一索引限制至多一个父级。二者都由 REST 写入并在重解析时按名称重绑。端口和线网的 `bit_width` 表示已求值的整数或 packed 类型位宽，unpacked 数组返回 `null`。schema 版本不匹配时拒绝启动并提示删除数据库重建，不提供历史迁移；分析发布在单个事务内提交，实例与线网按模块名和局部名称保留布局，同一模块的参数变体共享布局；层级名（含数组下标）就是布局身份。无名功能块标识由语法词元与同内容块的出现顺序生成，插入注释或空行后保持一致。[存储](<backend/src/storage/storage.cpp>) · [信号分析](<backend/src/analysis/slang_blocks.cpp>)
+SQLite 使用 `user_version=5`。`modules` 按模块名与参数映射区分变体，`is_default` 标记默认视图；`instances.target_parameters` 记录目标 body 的参数映射，用于绑定目标变体。`logic_blocks` 按模块变体与名称保存逻辑块，`logic_block_members` 记录实例、功能块和子逻辑块的归属；逻辑块的父级就是成员表中指向它的 `logic_block` 行，只有这一份真相，部分唯一索引限制至多一个父级。二者都由 REST 写入并在重解析时按名称重绑。端口和线网的 `bit_width` 表示已求值的整数或 packed 类型位宽，unpacked 数组返回 `null`。实例与线网的布局保存在各自的 `layout_json` 列，写入接口只在单个事务内更新该列，不新增表或列，schema 版本保持 5。布局 JSON 是对象原文或 `NULL`，读取侧只认对象，因此写入侧只接受对象或 `null`，不会产生写得进却读不出的值。schema 版本不匹配时拒绝启动并提示删除数据库重建，不提供历史迁移；分析发布在单个事务内提交，实例与线网按模块名和局部名称保留布局，同一模块的参数变体共享布局；层级名（含数组下标）就是布局身份。无名功能块标识由语法词元与同内容块的出现顺序生成，插入注释或空行后保持一致。[存储](<backend/src/storage/storage.cpp>) · [信号分析](<backend/src/analysis/slang_blocks.cpp>)
 
 | 测试 | 覆盖 |
 | --- | --- |
@@ -49,6 +52,7 @@ SQLite 使用 `user_version=5`。`modules` 按模块名与参数映射区分变�
 | `backend_generate_hierarchy` | generate for/if/无名/嵌套、实例数组、局部线网与块、层级命名与源码定位、布局保留与迭代删除。 |
 | `backend_function_access` | 被调 function/task 体的传递读写、嵌套与递归、system call 实参、形参/局部变量排除与去重。 |
 | `backend_logic_blocks` | 逻辑块的增删改查、嵌套与成环拒绝、成员归属、参数变体隔离、重解析重绑，以及源文件只读。 |
+| `backend_layout_api` | 实例与线网布局的写入与读回（含 `g[0].u` 层级名）、合并语义、`null` 清空、任意 JSON 原样往返、`400`/`404` 与不写入任何数据、解析字段与源码不变、重解析后保留与对象消失后移除、变体按行读写与发布期收敛、空操作。 |
 
 ## 复现验证
 
@@ -72,6 +76,17 @@ PYTHONDONTWRITEBYTECODE=1 ctest --test-dir backend/build/current --output-on-fai
 
 ## 下一节点与提交
 
-记录中的三个后续节点（参数变体、generate/数组层级展开、函数体读写依赖）与逻辑块归属均已完成并提交。CoralNPU 的 83 个设计文件已通过清单校验，`Aligner`、`MultiFifo`、`handshake_ff`、`edff`、`cdffr` 已通过 RTL 语义验收。后续按路线图推进：实例与线网的布局修改 API、同步复位与使能、结构化类型、VS Code 前端；规格待确认项（常用编译选项范围、顶层参数缺省处理、是否将使能纳入时钟域）仍需用户裁定。后端只读 RTL 源文件、头文件与 v list，所有持久化都写入 SQLite。[语义回归](<backend/tests/test_coralnpu_graph.py>) · [预处理回归](<backend/tests/test_preprocess.py>) · [变体回归](<backend/tests/test_parameter_variants.py>) · [层级回归](<backend/tests/test_generate_hierarchy.py>) · [函数回归](<backend/tests/test_function_access.py>) · [逻辑块回归](<backend/tests/test_logic_blocks.py>)
+记录中的三个后续节点（参数变体、generate/数组层级展开、函数体读写依赖）、逻辑块归属和实例与线网布局写入均已完成并提交。CoralNPU 的 83 个设计文件已通过清单校验，`Aligner`、`MultiFifo`、`handshake_ff`、`edff`、`cdffr` 已通过 RTL 语义验收。后续按路线图推进：同步复位与使能、结构化类型、VS Code 前端；规格待确认项（常用编译选项范围、顶层参数缺省处理、是否将使能纳入时钟域）仍需用户裁定。
+
+### 布局相关的待确认项
+
+布局写入确立了两条此前未成文的语义，均已记入待确认列表：
+
+1. **布局作用域是所属模块图，单层坐标。** 不是相对父元素的多层嵌套：`instances.parent_instance_id` 未由分析结果填充，实例间没有父子关系，子模块内部作为独立模块图不并入父图。若前端需要层层展开子模块，需启用该列并把展开上下文加入布局键。
+2. **变体间布局收敛按 `MAX(layout_json)` 文本序。** 实测（写入 W=8 的 `{"v":"AAA"}` 与 W=4 的 `{"v":"ZZZ"}` 后重解析）两个变体行都变成 `{"v":"ZZZ"}`，W=8 自己的布局被覆盖且无法恢复。这是既有布局共享需求的实现方式，`backend_parameter_variants` 已按「一份布局对所有变体生效」验证；布局写入接口使其变得可达。`backend_layout_api` 目前按现状锁定该行为。若改为默认变体优先或最近写入优先，需要用户裁定并同步改测试。
+
+布局是否按参数独立、以及归属无法确定时由前端重新绑定（优先自身参数，否则参数完全相同，否则按相同参数数量返回候选列表），两项均推迟。它们与子模块展开叠加时，应合并为一次统一的结构升级，避免对同一批布局数据分次迁移。
+
+后端只读 RTL 源文件、头文件与 v list，所有持久化都写入 SQLite。[语义回归](<backend/tests/test_coralnpu_graph.py>) · [预处理回归](<backend/tests/test_preprocess.py>) · [变体回归](<backend/tests/test_parameter_variants.py>) · [层级回归](<backend/tests/test_generate_hierarchy.py>) · [函数回归](<backend/tests/test_function_access.py>) · [逻辑块回归](<backend/tests/test_logic_blocks.py>) · [布局回归](<backend/tests/test_layout_api.py>)
 
 本阶段代码和测试已提交至后端子模块 `fcac2f9`。每个验收节点先提交后端，再在主仓库提交子模块引用与交接记录。
