@@ -2,7 +2,7 @@
 
 ## 当前节点
 
-后端已完成「启动与查询」「信号分析」「重解析与持久化」「预处理与头文件快照」「参数变体查询」「复杂层级与 generate 展开」「函数体内读写依赖」「逻辑块归属」「实例与线网的布局写入」「布局按参数独立」「布局改为模块变体级文档」与「同步复位与使能」验收。服务端默认使用 Slang C++ 12.2.0 分析 RTL，只读源文件；Release 严格告警构建通过 13/13 组 CTest，离线输入构建通过 1/1 组测试。[规格](<SPEC.md>) · [架构](<BACKEND_ARCHITECTURE.md>) · [路线图](<ROADMAP.md>)
+后端已完成「启动与查询」「信号分析」「重解析与持久化」「预处理与头文件快照」「参数变体查询」「复杂层级与 generate 展开」「函数体内读写依赖」「逻辑块归属」「实例与线网的布局写入」「布局按参数独立」「布局改为模块变体级文档」「同步复位与使能」与「文件列表 `-f`/`-v` 和模块声明索引」验收。服务端默认使用 Slang C++ 12.2.0 分析 RTL，只读源文件；Release 严格告警构建通过 14/14 组 CTest，离线输入构建通过 1/1 组测试。[规格](<SPEC.md>) · [架构](<BACKEND_ARCHITECTURE.md>) · [路线图](<ROADMAP.md>)
 
 ## 后端接口
 
@@ -41,7 +41,7 @@ v list 除源码路径外支持 `+incdir+` 与 `+define+`，可写多处及 `NAM
 
 ## 数据与验证
 
-SQLite 使用 `user_version=8`。`modules` 按模块名与参数映射区分变体，`is_default` 标记默认视图；`instances.target_parameters` 记录目标 body 的参数映射，用于绑定目标变体。`logic_blocks` 按模块变体与名称保存逻辑块，`logic_block_members` 记录实例、功能块和子逻辑块的归属；逻辑块的父级就是成员表中指向它的 `logic_block` 行，只有这一份真相，部分唯一索引限制至多一个父级。二者都由 REST 写入并在重解析时按名称重绑。端口和线网的 `bit_width` 表示已求值的整数或 packed 类型位宽，unpacked 数组返回 `null`。布局单独存放在 `module_layouts(module_name, parameters, layout_json, updated_at)`，主键为 `(模块名, 规范化参数映射文本)`。**该表不设任何指向 `modules` 或 `source_files` 的外键**，因此与分析结果的生命周期完全解耦：重解析既不读取也不改写它，实例与线网的新增、改名、删除都不影响布局；参数变体在重解析中消失时其文档保留，变体重现时原样恢复。`instances`、`nets`、`logic_blocks` 上原有的 `layout_json` 列已删除，避免同一份数据存在两处真相。`clock_domains.reset_kind` 保存复位方式（`sync`/`async`），同步复位不存 `reset_edge`，由三条 CHECK 约束保证三者一致；`block_enables(block_id, net_id, ordinal)` 按 `ordinal` 保存功能块的使能顺序。schema 版本不匹配时拒绝启动并提示删除数据库重建，不提供历史迁移；分析发布在单个事务内提交。无名功能块标识由语法词元与同内容块的出现顺序生成，插入注释或空行后保持一致。[存储](<backend/src/storage/storage.cpp>) · [信号分析](<backend/src/analysis/slang_blocks.cpp>)
+SQLite 使用 `user_version=9`。`modules` 按模块名与参数映射区分变体，`is_default` 标记默认视图；`instances.target_parameters` 记录目标 body 的参数映射，用于绑定目标变体。`logic_blocks` 按模块变体与名称保存逻辑块，`logic_block_members` 记录实例、功能块和子逻辑块的归属；逻辑块的父级就是成员表中指向它的 `logic_block` 行，只有这一份真相，部分唯一索引限制至多一个父级。二者都由 REST 写入并在重解析时按名称重绑。端口和线网的 `bit_width` 表示已求值的整数或 packed 类型位宽，unpacked 数组返回 `null`。布局单独存放在 `module_layouts(module_name, parameters, layout_json, updated_at)`，主键为 `(模块名, 规范化参数映射文本)`。**该表不设任何指向 `modules` 或 `source_files` 的外键**，因此与分析结果的生命周期完全解耦：重解析既不读取也不改写它，实例与线网的新增、改名、删除都不影响布局；参数变体在重解析中消失时其文档保留，变体重现时原样恢复。`instances`、`nets`、`logic_blocks` 上原有的 `layout_json` 列已删除，避免同一份数据存在两处真相。`clock_domains.reset_kind` 保存复位方式（`sync`/`async`），同步复位不存 `reset_edge`，由三条 CHECK 约束保证三者一致；`block_enables(block_id, net_id, ordinal)` 按 `ordinal` 保存功能块的使能顺序。`module_declarations(file_id, module_name, from_library)` 记录启动扫描得到的「文件 → 模块声明」索引，随 `source_files` 级联删除；`-v` 文件暂不入索引（补录属下一批）。schema 版本不匹配时拒绝启动并提示删除数据库重建，不提供历史迁移；分析发布在单个事务内提交。无名功能块标识由语法词元与同内容块的出现顺序生成，插入注释或空行后保持一致。[存储](<backend/src/storage/storage.cpp>) · [信号分析](<backend/src/analysis/slang_blocks.cpp>)
 
 | 测试 | 覆盖 |
 | --- | --- |
@@ -56,6 +56,7 @@ SQLite 使用 `user_version=8`。`modules` 按模块名与参数映射区分变�
 | `backend_generate_hierarchy` | generate for/if/无名/嵌套、实例数组、局部线网与块、层级命名与源码定位、布局保留与迭代删除。 |
 | `backend_function_access` | 被调 function/task 体的传递读写、嵌套与递归、system call 实参、形参/局部变量排除与去重。 |
 | `backend_logic_blocks` | 逻辑块的增删改查、嵌套与成环拒绝、成员归属、参数变体隔离、重解析重绑，以及源文件只读。 |
+| `backend_module_declarations` | 模块声明扫描（注释、字符串、转义引号、部分匹配标识符均不误判，含字符串内含注释标记的同场景）、索引落库与重启保持；`-f` 单层/嵌套/选项作用域/循环/深度超限/文件缺失，`-v` 正常与缺失。 |
 | `backend_module_layouts` | 布局文档的读写往返与不透明性（数值、Unicode、空容器、无键序变化）、整体替换、`null` 清除与行删除、各参数变体独立、重解析不改写文档、**变体消失后文档保留且重现时原样恢复**、`400`/`404` 与数据库不变、源码不变。 |
 
 ## 复现验证
@@ -80,7 +81,7 @@ PYTHONDONTWRITEBYTECODE=1 ctest --test-dir backend/build/current --output-on-fai
 
 ## 下一节点与提交
 
-记录中的三个后续节点（参数变体、generate/数组层级展开、函数体读写依赖）、逻辑块归属、布局写入、布局按参数独立、布局改为模块变体级文档、以及同步复位与使能均已完成并提交。CoralNPU 的 83 个设计文件已通过清单校验，`Aligner`、`MultiFifo`、`handshake_ff`、`edff`、`cdffr` 已通过 RTL 语义验收。`packed struct` 的整体级建模已可用（类型名、总位宽、端口与线网发布、读写关系均经手工探测确认正确，但**尚无回归测试覆盖**），成员级视图经用户裁定**暂缓**，调研结论与实现方案已存档于 [STRUCT_TYPES_DESIGN.md](<STRUCT_TYPES_DESIGN.md>)，恢复时不必重新调研。后续按路线图推进：v list 内的 `-f` 与 `-v`、VS Code 前端；规格待确认项（其余编译选项范围、顶层参数缺省处理、同步复位的有效极性）仍需用户裁定。下一项「按需解析与 `-f`/`-v`」的设计已与用户逐条确认并定稿于 [ON_DEMAND_ANALYSIS_DESIGN.md](<ON_DEMAND_ANALYSIS_DESIGN.md>)，该改造会重定义启动语义（启动只扫描模块声明、请求即 top、按需解析、增量发布）、以 mtime 检测过期，并删除 `POST /api/reparse` 与 `POST /api/reparse/file`，尚未开始实施。
+记录中的三个后续节点（参数变体、generate/数组层级展开、函数体读写依赖）、逻辑块归属、布局写入、布局按参数独立、布局改为模块变体级文档、以及同步复位与使能均已完成并提交。CoralNPU 的 83 个设计文件已通过清单校验，`Aligner`、`MultiFifo`、`handshake_ff`、`edff`、`cdffr` 已通过 RTL 语义验收。`packed struct` 的整体级建模已可用（类型名、总位宽、端口与线网发布、读写关系均经手工探测确认正确，但**尚无回归测试覆盖**），成员级视图经用户裁定**暂缓**，调研结论与实现方案已存档于 [STRUCT_TYPES_DESIGN.md](<STRUCT_TYPES_DESIGN.md>)，恢复时不必重新调研。v list 内的 `-f` 与 `-v`、模块声明索引已完成（按需解析改造的第一批）。整体方案与已裁定的十七条决策见 [ON_DEMAND_ANALYSIS_DESIGN.md](<ON_DEMAND_ANALYSIS_DESIGN.md>)：第二批做增量发布与按需解析（开工前先删除不再成立的逻辑），第三批删除 `POST /api/reparse` 与 `POST /api/reparse/file` 并接入 mtime 过期检测与清理。其余按路线图推进：VS Code 前端；规格待确认项（其余编译选项范围、顶层参数缺省处理、同步复位的有效极性）仍需用户裁定。
 
 ### 布局的已定语义与待确认项
 
