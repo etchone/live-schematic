@@ -35,20 +35,20 @@ v list 除源码路径外支持 `+incdir+` 与 `+define+`，可写多处及 `NAM
 
 ## 数据与验证
 
-SQLite 使用 `user_version=5`。`modules` 按模块名与参数映射区分变体，`is_default` 标记默认视图；`instances.target_parameters` 记录目标 body 的参数映射，用于绑定目标变体。`logic_blocks` 按模块变体与名称保存逻辑块，`logic_block_members` 记录实例、功能块和子逻辑块的归属；逻辑块的父级就是成员表中指向它的 `logic_block` 行，只有这一份真相，部分唯一索引限制至多一个父级。二者都由 REST 写入并在重解析时按名称重绑。端口和线网的 `bit_width` 表示已求值的整数或 packed 类型位宽，unpacked 数组返回 `null`。迁移与分析发布共用事务，实例与线网按模块名和局部名称保留布局，同一模块的参数变体共享布局；层级名（含数组下标）就是布局身份。无名功能块标识由语法词元与同内容块的出现顺序生成，插入注释或空行后保持一致。[存储](<backend/src/storage/storage.cpp>) · [信号分析](<backend/src/analysis/slang_blocks.cpp>)
+SQLite 使用 `user_version=5`。`modules` 按模块名与参数映射区分变体，`is_default` 标记默认视图；`instances.target_parameters` 记录目标 body 的参数映射，用于绑定目标变体。`logic_blocks` 按模块变体与名称保存逻辑块，`logic_block_members` 记录实例、功能块和子逻辑块的归属；逻辑块的父级就是成员表中指向它的 `logic_block` 行，只有这一份真相，部分唯一索引限制至多一个父级。二者都由 REST 写入并在重解析时按名称重绑。端口和线网的 `bit_width` 表示已求值的整数或 packed 类型位宽，unpacked 数组返回 `null`。schema 版本不匹配时拒绝启动并提示删除数据库重建，不提供历史迁移；分析发布在单个事务内提交，实例与线网按模块名和局部名称保留布局，同一模块的参数变体共享布局；层级名（含数组下标）就是布局身份。无名功能块标识由语法词元与同内容块的出现顺序生成，插入注释或空行后保持一致。[存储](<backend/src/storage/storage.cpp>) · [信号分析](<backend/src/analysis/slang_blocks.cpp>)
 
 | 测试 | 覆盖 |
 | --- | --- |
 | `backend_input_contract`、`backend_coralnpu_manifest` | v list 输入约定与固定 CoralNPU 清单。 |
-| `backend_startup_query` | 启动入库、REST 查询、布局保留与失败回滚。 |
-| `backend_signal_analysis` | 功能块读写、时钟域、SQLite v1 到 v4 迁移。 |
+| `backend_startup_query` | 启动入库、REST 查询、布局保留、失败回滚与 schema 版本不匹配拒绝启动。 |
+| `backend_signal_analysis` | 功能块读写、时钟域、当前 schema 上的发布失败回滚与布局保留。 |
 | `backend_reparse` | 全量与单文件重解析、跨文件更新和布局。 |
 | `backend_coralnpu_graph` | CoralNPU 实际模块的参数位宽、信号流和跨文件绑定。 |
 | `backend_preprocess` | 编译选项、嵌套与重复 include、头文件快照和部分重解析一致性。 |
-| `backend_parameter_variants` | 参数变体发布与查询、派生与类型参数、`400`/`404`、布局共享、重解析替换和 v1→v4 迁移。 |
+| `backend_parameter_variants` | 参数变体发布与查询、派生与类型参数、`400`/`404`、布局共享和重解析替换。 |
 | `backend_generate_hierarchy` | generate for/if/无名/嵌套、实例数组、局部线网与块、层级命名与源码定位、布局保留与迭代删除。 |
 | `backend_function_access` | 被调 function/task 体的传递读写、嵌套与递归、system call 实参、形参/局部变量排除与去重。 |
-| `backend_logic_blocks` | 逻辑块的增删改查、嵌套与成环拒绝、成员归属、参数变体隔离、重解析重绑与 v4→v5 迁移，以及源文件只读。 |
+| `backend_logic_blocks` | 逻辑块的增删改查、嵌套与成环拒绝、成员归属、参数变体隔离、重解析重绑，以及源文件只读。 |
 
 ## 复现验证
 
@@ -74,4 +74,4 @@ PYTHONDONTWRITEBYTECODE=1 ctest --test-dir backend/build/current --output-on-fai
 
 记录中的三个后续节点（参数变体、generate/数组层级展开、函数体读写依赖）与逻辑块归属均已完成并提交。CoralNPU 的 83 个设计文件已通过清单校验，`Aligner`、`MultiFifo`、`handshake_ff`、`edff`、`cdffr` 已通过 RTL 语义验收。后续按路线图推进：实例与线网的布局修改 API、同步复位与使能、结构化类型、VS Code 前端；规格待确认项（常用编译选项范围、顶层参数缺省处理、是否将使能纳入时钟域）仍需用户裁定。后端只读 RTL 源文件、头文件与 v list，所有持久化都写入 SQLite。[语义回归](<backend/tests/test_coralnpu_graph.py>) · [预处理回归](<backend/tests/test_preprocess.py>) · [变体回归](<backend/tests/test_parameter_variants.py>) · [层级回归](<backend/tests/test_generate_hierarchy.py>) · [函数回归](<backend/tests/test_function_access.py>) · [逻辑块回归](<backend/tests/test_logic_blocks.py>)
 
-本阶段代码和测试已提交至后端子模块 `a4c732d`。每个验收节点先提交后端，再在主仓库提交子模块引用与交接记录。
+本阶段代码和测试已提交至后端子模块 `fcac2f9`。每个验收节点先提交后端，再在主仓库提交子模块引用与交接记录。
