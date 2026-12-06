@@ -35,7 +35,7 @@ v list 除源码路径外支持 `+incdir+` 与 `+define+`，可写多处及 `NAM
 
 ## 数据与验证
 
-SQLite 使用 `user_version=5`。`modules` 按模块名与参数映射区分变体，`is_default` 标记默认视图；`instances.target_parameters` 记录目标 body 的参数映射，用于绑定目标变体。`logic_blocks` 按模块变体与名称保存逻辑块及其嵌套关系，`logic_block_members` 记录实例、功能块和子逻辑块的归属，二者都由 REST 写入并在重解析时按名称重绑。端口和线网的 `bit_width` 表示已求值的整数或 packed 类型位宽，unpacked 数组返回 `null`。迁移与分析发布共用事务，实例与线网按模块名和局部名称保留布局，同一模块的参数变体共享布局；层级名（含数组下标）就是布局身份。无名功能块标识由语法词元与同内容块的出现顺序生成，插入注释或空行后保持一致。[存储](<backend/src/storage/storage.cpp>) · [信号分析](<backend/src/analysis/slang_blocks.cpp>)
+SQLite 使用 `user_version=5`。`modules` 按模块名与参数映射区分变体，`is_default` 标记默认视图；`instances.target_parameters` 记录目标 body 的参数映射，用于绑定目标变体。`logic_blocks` 按模块变体与名称保存逻辑块，`logic_block_members` 记录实例、功能块和子逻辑块的归属；逻辑块的父级就是成员表中指向它的 `logic_block` 行，只有这一份真相，部分唯一索引限制至多一个父级。二者都由 REST 写入并在重解析时按名称重绑。端口和线网的 `bit_width` 表示已求值的整数或 packed 类型位宽，unpacked 数组返回 `null`。迁移与分析发布共用事务，实例与线网按模块名和局部名称保留布局，同一模块的参数变体共享布局；层级名（含数组下标）就是布局身份。无名功能块标识由语法词元与同内容块的出现顺序生成，插入注释或空行后保持一致。[存储](<backend/src/storage/storage.cpp>) · [信号分析](<backend/src/analysis/slang_blocks.cpp>)
 
 | 测试 | 覆盖 |
 | --- | --- |
@@ -74,4 +74,4 @@ PYTHONDONTWRITEBYTECODE=1 ctest --test-dir backend/build/current --output-on-fai
 
 记录中的三个后续节点（参数变体、generate/数组层级展开、函数体读写依赖）与逻辑块归属均已完成并提交。CoralNPU 的 83 个设计文件已通过清单校验，`Aligner`、`MultiFifo`、`handshake_ff`、`edff`、`cdffr` 已通过 RTL 语义验收。后续按路线图推进：实例与线网的布局修改 API、同步复位与使能、结构化类型、VS Code 前端；规格待确认项（常用编译选项范围、顶层参数缺省处理、是否将使能纳入时钟域）仍需用户裁定。后端只读 RTL 源文件、头文件与 v list，所有持久化都写入 SQLite。[语义回归](<backend/tests/test_coralnpu_graph.py>) · [预处理回归](<backend/tests/test_preprocess.py>) · [变体回归](<backend/tests/test_parameter_variants.py>) · [层级回归](<backend/tests/test_generate_hierarchy.py>) · [函数回归](<backend/tests/test_function_access.py>) · [逻辑块回归](<backend/tests/test_logic_blocks.py>)
 
-本阶段代码和测试已提交至后端子模块 `59fecd0`。每个验收节点先提交后端，再在主仓库提交子模块引用与交接记录。
+本阶段代码和测试已提交至后端子模块 `a4c732d`。每个验收节点先提交后端，再在主仓库提交子模块引用与交接记录。

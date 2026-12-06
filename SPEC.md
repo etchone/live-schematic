@@ -60,8 +60,8 @@ Live Schematic 读取 SystemVerilog 项目的源码，分析模块结构、连�
 | `nets` | `id`、`module_id`、`name`、`data_type`、`layout_json`。数据类型存为字符串。 | 刷新线网定义和类型，保留匹配线网的布局。已删除线网退出当前分析结果。 |
 | `net_endpoints` | `net_id`、`instance_id`、`port_name`、`role`。每行记录一个驱动或消费端点，功能块的端口名可为空。 | 按更新后的实例、端口和线网重新生成受影响的连接，移除已失效的端点。 |
 | `module_ports` | `module_id`、`name`、`direction`、`net_id`。记录模块边界的端口及其连接的内部线网。 | 刷新端口方向与内部线网绑定。端口接口变化时，重新分析调用方的连接关系。 |
-| `logic_blocks` | `id`、`module_id`、`name`、`parent_id`、`layout_json`。逻辑块属于某个模块变体，`parent_id` 指向同模块逻辑块以支持嵌套，`UNIQUE(module_id, name)`。数据来源仅为 REST，不来自 RTL 注释。 | 重解析按模块变体与名称重新绑定，逻辑块及其布局保留；所属变体消失时级联删除。 |
-| `logic_block_members` | `logic_block_id`、`kind`、`member_id`。`kind` 为 `instance`、`block` 或 `logic_block`，记录逻辑块的成员归属。 | 重解析按成员名重新绑定；成员在分析结果中消失时移除该行，逻辑块本身保留。 |
+| `logic_blocks` | `id`、`module_id`、`name`、`layout_json`。逻辑块属于某个模块变体，`UNIQUE(module_id, name)`。数据来源仅为 REST，不来自 RTL 注释。嵌套不另设列，由 `logic_block_members` 的 `logic_block` 行唯一表达。 | 重解析按模块变体与名称重新绑定，逻辑块及其布局保留；所属变体消失时级联删除。 |
+| `logic_block_members` | `logic_block_id`、`kind`、`member_id`。`kind` 为 `instance`、`block` 或 `logic_block`，记录逻辑块的成员归属；`logic_block` 行同时是该子逻辑块的唯一父级记录，部分唯一索引保证一个逻辑块至多一个父级。 | 重解析按成员名重新绑定；成员在分析结果中消失时移除该行，逻辑块本身保留。 |
 
 **IF-05**　全量和单文件重解析均须更新受影响的各表及跨文件引用，并从当前分析结果中移除受影响范围内已不存在的解析对象。实例与线网使用稳定的对象标识匹配已有布局，源码范围随解析结果更新。一次重解析的数据库变更在同一个 SQLite 事务中提交。解析或写入失败时保留上次成功提交的分析结果。
 
