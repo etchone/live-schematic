@@ -2,7 +2,7 @@
 
 ## 当前节点
 
-后端已完成「启动与查询」「信号分析」「重解析与持久化」「预处理与头文件快照」和「参数变体查询」验收。服务端默认使用 Slang C++ 12.2.0 分析 RTL。Release 严格告警构建通过 8/8 组 CTest，离线输入构建通过 1/1 组测试。[规格](<SPEC.md>) · [架构](<BACKEND_ARCHITECTURE.md>) · [路线图](<ROADMAP.md>)
+后端已完成「启动与查询」「信号分析」「重解析与持久化」「预处理与头文件快照」「参数变体查询」和「复杂层级与 generate 展开」验收。服务端默认使用 Slang C++ 12.2.0 分析 RTL。Release 严格告警构建通过 9/9 组 CTest，离线输入构建通过 1/1 组测试。[规格](<SPEC.md>) · [架构](<BACKEND_ARCHITECTURE.md>) · [路线图](<ROADMAP.md>)
 
 ## 后端接口
 
@@ -12,11 +12,13 @@
 | --- | --- |
 | `GET /api/modules/<name>` | 查询模块图；可附加参数覆盖选择变体。 |
 | `GET /api/modules/<name>/source` | 查询模块所在的文件与行范围。 |
-| `GET /api/modules/<name>/instances/<instance>/source` | 查询实例所在的文件与行范围。 |
+| `GET /api/modules/<name>/instances/<instance>/source` | 查询实例所在的文件与行范围；实例名可为展开后的层级名（如 `g[0].u`）。 |
 | `POST /api/reparse` | 接受空请求体，重读 v list、编译选项与其源码。 |
 | `POST /api/reparse/file` | 接受 `{"path":"rtl/leaf.sv"}`，重读指定源码或已登记头文件，使用其余已发布快照重新分析。相对路径以启动目录为基准。 |
 
 模块查询可附加参数覆盖，如 `GET /api/modules/Aligner?N=4`。分析阶段发布默认参数 body 与设计中出现的每个不同参数组合 body，按参数映射去重；查询只在这些已发布变体中选择。给出的参数名必须存在于该模块的已发布变体（否则 `400`），取值按接口返回文本精确匹配，不做数值归一化；省略的参数不约束，命中多个变体返回 `400`，无命中返回 `404`。模块与实例响应都携带参数映射，实例的参数可直接用于查询其目标模块。
+
+模块图展开该模块自身的 generate `for`/`if`/`case`（含嵌套与无名块）和实例数组，生成作用域内的局部线网、子实例、`always`/`assign` 与时钟域一并发布，名称使用相对模块 body 的层级路径，如 `g[0].u`、`g[1].tmp`、`outer[0].inner[1].nested`、`arr[0]`。同一 generate 迭代的实例共享源码行，层级实例名可用于源码定位。子模块内部仍作为独立模块图，不并入父图。
 
 v list 除源码路径外支持 `+incdir+` 与 `+define+`，可写多处及 `NAME=VALUE` 形式。相对路径以启动目录为基准，错误带清单行号，启动失败时不创建数据库。Slang 实际读取的头文件会作为源码快照发布；未被引用的头文件不入库。[清单解析](<backend/src/project/filelist.cpp>) · [Slang 适配](<backend/src/analysis/slang_project.cpp>)
 
@@ -24,7 +26,7 @@ v list 除源码路径外支持 `+incdir+` 与 `+define+`，可写多处及 `NAM
 
 ## 数据与验证
 
-SQLite 使用 `user_version=4`。`modules` 按模块名与参数映射区分变体，`is_default` 标记默认视图；`instances.target_parameters` 记录目标 body 的参数映射，用于绑定目标变体。端口和线网的 `bit_width` 表示已求值的整数或 packed 类型位宽，unpacked 数组返回 `null`。迁移与分析发布共用事务，实例与线网按模块名和局部名称保留布局，同一模块的参数变体共享布局。无名功能块标识由语法词元与同内容块的出现顺序生成，插入注释或空行后保持一致。[存储](<backend/src/storage/storage.cpp>) · [信号分析](<backend/src/analysis/slang_blocks.cpp>)
+SQLite 使用 `user_version=4`。`modules` 按模块名与参数映射区分变体，`is_default` 标记默认视图；`instances.target_parameters` 记录目标 body 的参数映射，用于绑定目标变体。端口和线网的 `bit_width` 表示已求值的整数或 packed 类型位宽，unpacked 数组返回 `null`。迁移与分析发布共用事务，实例与线网按模块名和局部名称保留布局，同一模块的参数变体共享布局；层级名（含数组下标）就是布局身份。无名功能块标识由语法词元与同内容块的出现顺序生成，插入注释或空行后保持一致。[存储](<backend/src/storage/storage.cpp>) · [信号分析](<backend/src/analysis/slang_blocks.cpp>)
 
 | 测试 | 覆盖 |
 | --- | --- |
@@ -35,6 +37,7 @@ SQLite 使用 `user_version=4`。`modules` 按模块名与参数映射区分变�
 | `backend_coralnpu_graph` | CoralNPU 实际模块的参数位宽、信号流和跨文件绑定。 |
 | `backend_preprocess` | 编译选项、嵌套与重复 include、头文件快照和部分重解析一致性。 |
 | `backend_parameter_variants` | 参数变体发布与查询、派生与类型参数、`400`/`404`、布局共享、重解析替换和 v1→v4 迁移。 |
+| `backend_generate_hierarchy` | generate for/if/无名/嵌套、实例数组、局部线网与块、层级命名与源码定位、布局保留与迭代删除。 |
 
 ## 复现验证
 
@@ -58,6 +61,6 @@ PYTHONDONTWRITEBYTECODE=1 ctest --test-dir backend/build/current --output-on-fai
 
 ## 下一节点与提交
 
-CoralNPU 的 83 个设计文件已通过清单校验，`Aligner`、`MultiFifo`、`handshake_ff`、`edff`、`cdffr` 已通过 RTL 语义验收。参数变体查询已按模块名与参数覆盖发布和查询，模块图仍只提取直接子实例。下一步扩展复杂层级与 `generate` 展开的图映射，并继续补齐函数体内读写依赖的记录。[语义回归](<backend/tests/test_coralnpu_graph.py>) · [预处理回归](<backend/tests/test_preprocess.py>) · [变体回归](<backend/tests/test_parameter_variants.py>)
+CoralNPU 的 83 个设计文件已通过清单校验，`Aligner`、`MultiFifo`、`handshake_ff`、`edff`、`cdffr` 已通过 RTL 语义验收。参数变体查询与 generate/实例数组的层级展开已发布和查询，子模块内部仍保持独立图。下一步补齐函数体内读写依赖的记录，并处理规格中待确认的编译选项、参数缺省与逻辑块上下文问题。[语义回归](<backend/tests/test_coralnpu_graph.py>) · [预处理回归](<backend/tests/test_preprocess.py>) · [变体回归](<backend/tests/test_parameter_variants.py>) · [层级回归](<backend/tests/test_generate_hierarchy.py>)
 
-本阶段代码和测试已提交至后端子模块 `a70bad0`。每个验收节点先提交后端，再在主仓库提交子模块引用与交接记录。
+本阶段代码和测试已提交至后端子模块 `d000181`。每个验收节点先提交后端，再在主仓库提交子模块引用与交接记录。
