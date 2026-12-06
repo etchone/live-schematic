@@ -2,7 +2,7 @@
 
 ## 当前节点
 
-后端已完成「启动与查询」「信号分析」「重解析与持久化」「预处理与头文件快照」「参数变体查询」「复杂层级与 generate 展开」「函数体内读写依赖」「逻辑块归属」「实例与线网的布局写入」「布局按参数独立」与「布局改为模块变体级文档」验收。服务端默认使用 Slang C++ 12.2.0 分析 RTL，只读源文件；Release 严格告警构建通过 12/12 组 CTest，离线输入构建通过 1/1 组测试。[规格](<SPEC.md>) · [架构](<BACKEND_ARCHITECTURE.md>) · [路线图](<ROADMAP.md>)
+后端已完成「启动与查询」「信号分析」「重解析与持久化」「预处理与头文件快照」「参数变体查询」「复杂层级与 generate 展开」「函数体内读写依赖」「逻辑块归属」「实例与线网的布局写入」「布局按参数独立」「布局改为模块变体级文档」与「同步复位与使能」验收。服务端默认使用 Slang C++ 12.2.0 分析 RTL，只读源文件；Release 严格告警构建通过 13/13 组 CTest，离线输入构建通过 1/1 组测试。[规格](<SPEC.md>) · [架构](<BACKEND_ARCHITECTURE.md>) · [路线图](<ROADMAP.md>)
 
 ## 后端接口
 
@@ -27,6 +27,8 @@
 
 模块图展开该模块自身的 generate `for`/`if`/`case`（含嵌套与无名块）和实例数组，生成作用域内的局部线网、子实例、`always`/`assign` 与时钟域一并发布，名称使用相对模块 body 的层级路径，如 `g[0].u`、`g[1].tmp`、`outer[0].inner[1].nested`、`arr[0]`。同一 generate 迭代的实例共享源码行，层级实例名可用于源码定位。子模块内部仍作为独立模块图，不并入父图。
 
+时钟域按「时钟信号、时钟边沿、复位信号、复位方式」划分，同步与异步复位作用在同一信号上也属于不同时钟域，`id` 分别为 `clk:posedge:rst_n:sync` 与 `clk:posedge:rst_n:negedge`。异步复位由敏感列表的两个事件与过程体首个守卫共同确定；同步复位要求敏感列表只有时钟、过程体首个条件语句的条件是单个信号或其逻辑非、该信号是模块输入端口，且 `if` 分支内每一条赋值都是常量，任一不满足即不判为复位。同步复位不输出有效极性，`reset_edge` 为 `null`。使能取自复位 `else` 分支的首个条件语句，或在无复位的时钟块里取过程体首个条件语句，可沿嵌套 `if` 链累计；使能列在功能块的 `enables` 中，不参与时钟域划分。复位与使能信号不再计入功能块的读写访问。全部判定只依据语法结构，不按信号名猜测。
+
 功能块的读写访问包含被调用 function/task 体内对模块或生成线网的访问，按调用传递闭包；形参与局部变量不进入模块线网。函数/task 声明本身不发布为功能块或实例。
 
 逻辑块与归属只由 REST 定义，SQLite 是唯一权威来源；后端不读取、也不写回 RTL 中的任何注释。逻辑块属于某个模块的参数变体，可嵌套，成员可为实例（含层级名）、功能块或子逻辑块。重解析按模块变体与逻辑块名重新绑定，逻辑块和布局保留，消失的成员从归属中移除。模块图响应同时返回 `logic_blocks`。
@@ -39,13 +41,14 @@ v list 除源码路径外支持 `+incdir+` 与 `+define+`，可写多处及 `NAM
 
 ## 数据与验证
 
-SQLite 使用 `user_version=7`。`modules` 按模块名与参数映射区分变体，`is_default` 标记默认视图；`instances.target_parameters` 记录目标 body 的参数映射，用于绑定目标变体。`logic_blocks` 按模块变体与名称保存逻辑块，`logic_block_members` 记录实例、功能块和子逻辑块的归属；逻辑块的父级就是成员表中指向它的 `logic_block` 行，只有这一份真相，部分唯一索引限制至多一个父级。二者都由 REST 写入并在重解析时按名称重绑。端口和线网的 `bit_width` 表示已求值的整数或 packed 类型位宽，unpacked 数组返回 `null`。布局单独存放在 `module_layouts(module_name, parameters, layout_json, updated_at)`，主键为 `(模块名, 规范化参数映射文本)`。**该表不设任何指向 `modules` 或 `source_files` 的外键**，因此与分析结果的生命周期完全解耦：重解析既不读取也不改写它，实例与线网的新增、改名、删除都不影响布局；参数变体在重解析中消失时其文档保留，变体重现时原样恢复。`instances`、`nets`、`logic_blocks` 上原有的 `layout_json` 列已删除，避免同一份数据存在两处真相。schema 版本不匹配时拒绝启动并提示删除数据库重建，不提供历史迁移；分析发布在单个事务内提交。无名功能块标识由语法词元与同内容块的出现顺序生成，插入注释或空行后保持一致。[存储](<backend/src/storage/storage.cpp>) · [信号分析](<backend/src/analysis/slang_blocks.cpp>)
+SQLite 使用 `user_version=8`。`modules` 按模块名与参数映射区分变体，`is_default` 标记默认视图；`instances.target_parameters` 记录目标 body 的参数映射，用于绑定目标变体。`logic_blocks` 按模块变体与名称保存逻辑块，`logic_block_members` 记录实例、功能块和子逻辑块的归属；逻辑块的父级就是成员表中指向它的 `logic_block` 行，只有这一份真相，部分唯一索引限制至多一个父级。二者都由 REST 写入并在重解析时按名称重绑。端口和线网的 `bit_width` 表示已求值的整数或 packed 类型位宽，unpacked 数组返回 `null`。布局单独存放在 `module_layouts(module_name, parameters, layout_json, updated_at)`，主键为 `(模块名, 规范化参数映射文本)`。**该表不设任何指向 `modules` 或 `source_files` 的外键**，因此与分析结果的生命周期完全解耦：重解析既不读取也不改写它，实例与线网的新增、改名、删除都不影响布局；参数变体在重解析中消失时其文档保留，变体重现时原样恢复。`instances`、`nets`、`logic_blocks` 上原有的 `layout_json` 列已删除，避免同一份数据存在两处真相。`clock_domains.reset_kind` 保存复位方式（`sync`/`async`），同步复位不存 `reset_edge`，由三条 CHECK 约束保证三者一致；`block_enables(block_id, net_id, ordinal)` 按 `ordinal` 保存功能块的使能顺序。schema 版本不匹配时拒绝启动并提示删除数据库重建，不提供历史迁移；分析发布在单个事务内提交。无名功能块标识由语法词元与同内容块的出现顺序生成，插入注释或空行后保持一致。[存储](<backend/src/storage/storage.cpp>) · [信号分析](<backend/src/analysis/slang_blocks.cpp>)
 
 | 测试 | 覆盖 |
 | --- | --- |
 | `backend_input_contract`、`backend_coralnpu_manifest` | v list 输入约定与固定 CoralNPU 清单。 |
 | `backend_startup_query` | 启动入库、REST 查询、布局保留、失败回滚与 schema 版本不匹配拒绝启动。 |
 | `backend_signal_analysis` | 功能块读写、时钟域、当前 schema 上的发布失败回滚与布局保留。 |
+| `backend_sync_reset` | 单目标与多目标同步复位、异步复位保持不变、同一复位信号的同步与异步分属不同域、复位后使能与无复位使能、使能去重与顺序；反例覆盖内部信号做条件、分支含非常量赋值、形似复位的数据选择与双信号条件，均须同时确认未误判且信号仍在读取集合中。 |
 | `backend_reparse` | 全量与单文件重解析、跨文件更新和布局。 |
 | `backend_coralnpu_graph` | CoralNPU 实际模块的参数位宽、信号流和跨文件绑定。 |
 | `backend_preprocess` | 编译选项、嵌套与重复 include、头文件快照和部分重解析一致性。 |
@@ -77,7 +80,7 @@ PYTHONDONTWRITEBYTECODE=1 ctest --test-dir backend/build/current --output-on-fai
 
 ## 下一节点与提交
 
-记录中的三个后续节点（参数变体、generate/数组层级展开、函数体读写依赖）、逻辑块归属、布局写入、布局按参数独立、以及布局改为模块变体级文档均已完成并提交。CoralNPU 的 83 个设计文件已通过清单校验，`Aligner`、`MultiFifo`、`handshake_ff`、`edff`、`cdffr` 已通过 RTL 语义验收。后续按路线图推进：同步复位与使能、结构化类型、VS Code 前端；规格待确认项（常用编译选项范围、顶层参数缺省处理、是否将使能纳入时钟域）仍需用户裁定。
+记录中的三个后续节点（参数变体、generate/数组层级展开、函数体读写依赖）、逻辑块归属、布局写入、布局按参数独立、布局改为模块变体级文档、以及同步复位与使能均已完成并提交。CoralNPU 的 83 个设计文件已通过清单校验，`Aligner`、`MultiFifo`、`handshake_ff`、`edff`、`cdffr` 已通过 RTL 语义验收。后续按路线图推进：结构化类型、VS Code 前端；规格待确认项（常用编译选项范围、顶层参数缺省处理、同步复位的有效极性）仍需用户裁定。
 
 ### 布局的已定语义与待确认项
 
