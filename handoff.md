@@ -2,7 +2,7 @@
 
 ## 当前节点
 
-后端已完成「启动与查询」「信号分析」「重解析与持久化」「预处理与头文件快照」「参数变体查询」和「复杂层级与 generate 展开」验收。服务端默认使用 Slang C++ 12.2.0 分析 RTL。Release 严格告警构建通过 9/9 组 CTest，离线输入构建通过 1/1 组测试。[规格](<SPEC.md>) · [架构](<BACKEND_ARCHITECTURE.md>) · [路线图](<ROADMAP.md>)
+后端已完成「启动与查询」「信号分析」「重解析与持久化」「预处理与头文件快照」「参数变体查询」「复杂层级与 generate 展开」和「函数体内读写依赖」验收。服务端默认使用 Slang C++ 12.2.0 分析 RTL。Release 严格告警构建通过 10/10 组 CTest，离线输入构建通过 1/1 组测试。[规格](<SPEC.md>) · [架构](<BACKEND_ARCHITECTURE.md>) · [路线图](<ROADMAP.md>)
 
 ## 后端接口
 
@@ -19,6 +19,8 @@
 模块查询可附加参数覆盖，如 `GET /api/modules/Aligner?N=4`。分析阶段发布默认参数 body 与设计中出现的每个不同参数组合 body，按参数映射去重；查询只在这些已发布变体中选择。给出的参数名必须存在于该模块的已发布变体（否则 `400`），取值按接口返回文本精确匹配，不做数值归一化；省略的参数不约束，命中多个变体返回 `400`，无命中返回 `404`。模块与实例响应都携带参数映射，实例的参数可直接用于查询其目标模块。
 
 模块图展开该模块自身的 generate `for`/`if`/`case`（含嵌套与无名块）和实例数组，生成作用域内的局部线网、子实例、`always`/`assign` 与时钟域一并发布，名称使用相对模块 body 的层级路径，如 `g[0].u`、`g[1].tmp`、`outer[0].inner[1].nested`、`arr[0]`。同一 generate 迭代的实例共享源码行，层级实例名可用于源码定位。子模块内部仍作为独立模块图，不并入父图。
+
+功能块的读写访问包含被调用 function/task 体内对模块或生成线网的访问，按调用传递闭包；形参与局部变量不进入模块线网。函数/task 声明本身不发布为功能块或实例。
 
 v list 除源码路径外支持 `+incdir+` 与 `+define+`，可写多处及 `NAME=VALUE` 形式。相对路径以启动目录为基准，错误带清单行号，启动失败时不创建数据库。Slang 实际读取的头文件会作为源码快照发布；未被引用的头文件不入库。[清单解析](<backend/src/project/filelist.cpp>) · [Slang 适配](<backend/src/analysis/slang_project.cpp>)
 
@@ -38,6 +40,7 @@ SQLite 使用 `user_version=4`。`modules` 按模块名与参数映射区分变�
 | `backend_preprocess` | 编译选项、嵌套与重复 include、头文件快照和部分重解析一致性。 |
 | `backend_parameter_variants` | 参数变体发布与查询、派生与类型参数、`400`/`404`、布局共享、重解析替换和 v1→v4 迁移。 |
 | `backend_generate_hierarchy` | generate for/if/无名/嵌套、实例数组、局部线网与块、层级命名与源码定位、布局保留与迭代删除。 |
+| `backend_function_access` | 被调 function/task 体的传递读写、嵌套与递归、system call 实参、形参/局部变量排除与去重。 |
 
 ## 复现验证
 
@@ -61,6 +64,6 @@ PYTHONDONTWRITEBYTECODE=1 ctest --test-dir backend/build/current --output-on-fai
 
 ## 下一节点与提交
 
-CoralNPU 的 83 个设计文件已通过清单校验，`Aligner`、`MultiFifo`、`handshake_ff`、`edff`、`cdffr` 已通过 RTL 语义验收。参数变体查询与 generate/实例数组的层级展开已发布和查询，子模块内部仍保持独立图。下一步补齐函数体内读写依赖的记录，并处理规格中待确认的编译选项、参数缺省与逻辑块上下文问题。[语义回归](<backend/tests/test_coralnpu_graph.py>) · [预处理回归](<backend/tests/test_preprocess.py>) · [变体回归](<backend/tests/test_parameter_variants.py>) · [层级回归](<backend/tests/test_generate_hierarchy.py>)
+记录中的三个后续节点（参数变体、generate/数组层级展开、函数体读写依赖）均已完成并提交。CoralNPU 的 83 个设计文件已通过清单校验，`Aligner`、`MultiFifo`、`handshake_ff`、`edff`、`cdffr` 已通过 RTL 语义验收。后续按路线图推进：布局修改 API 与 SQLite 回写、`///!logic` 归属注释、同步复位与使能、结构化类型、VS Code 前端；规格待确认项（常用编译选项范围、顶层参数缺省处理、逻辑块上下文边界）仍需用户裁定。[语义回归](<backend/tests/test_coralnpu_graph.py>) · [预处理回归](<backend/tests/test_preprocess.py>) · [变体回归](<backend/tests/test_parameter_variants.py>) · [层级回归](<backend/tests/test_generate_hierarchy.py>) · [函数回归](<backend/tests/test_function_access.py>)
 
-本阶段代码和测试已提交至后端子模块 `d000181`。每个验收节点先提交后端，再在主仓库提交子模块引用与交接记录。
+本阶段代码和测试已提交至后端子模块 `d8bb66d`。每个验收节点先提交后端，再在主仓库提交子模块引用与交接记录。
