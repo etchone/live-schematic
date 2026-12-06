@@ -17,7 +17,7 @@
 ## 后续
 
 - 开发 VS Code 扩展，提供类似 Markdown 预览的原理图视图，通过 RESTful API 按模块名获取并显示原理图及其时钟域。
-- 识别 v list 中的常用编译选项。
+- 识别 v list 中的常用编译选项：`+incdir+`、`+define+` 已支持，`-f` 与 `-v` 待支持，其余选项的范围待确认。
 - 支持参数以及 `generate for`、`function` 和 `struct` 的分析与建模。顶层模块声明的参数须有默认值。其中 `packed struct` 的整体级建模已完成，成员级视图暂缓，方案见 [STRUCT_TYPES_DESIGN.md](<STRUCT_TYPES_DESIGN.md>)。
 - 通过 RESTful API 修改布局，并通过 SQLite 保存到数据库。布局以模块变体为单位保存为一份完整文档，属所属模块图的单层坐标；文档对后端不透明，与分析结果解耦，重解析既不读取也不改写，参数变体消失时其文档保留、重现时恢复。
 - 通过 RESTful API 定义逻辑块及其成员归属，由 SQLite 保存；逻辑块可嵌套，成员为实例、功能块或子逻辑块，后端不写回 RTL 注释。
