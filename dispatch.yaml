@@ -1,0 +1,4 @@
+default:
+  provider: command-goat
+  model: deepseek/deepseek-v4.1-flash
+  reasoningEffort: high
