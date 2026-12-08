@@ -1,0 +1,264 @@
+'use strict';
+
+// The extension host path, with the real src/extension.js loaded under a fake
+// `vscode`. The webview is not part of this: the page has its own suite. What is
+// asserted here is the wiring a desktop session needs before a page can draw
+// anything — command registration, the panel that is created, the webview
+// options and document, and the messages the page receives.
+//
+// The bug this suite exists for: a command handler that reaches for a variable
+// defined only inside activate() throws on the first invocation, after the panel
+// is created and before the first load, so the user sees a blank panel forever.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createVscode, loadExtension } = require('./fake-vscode');
+const { fixture } = require('./helpers');
+
+const GRAPHS = JSON.parse(JSON.stringify({}));
+
+// A backend that answers from the fixtures, keyed by module name. Every call is
+// recorded, so a test can say exactly what the host asked for.
+function backend(graphs) {
+  const calls = [];
+  const fetch = async (url, options = {}) => {
+    calls.push({ url, method: options.method ?? 'GET', body: options.body });
+    const path = new URL(url).pathname;
+    const layout = path.endsWith('/layout');
+    const name = decodeURIComponent(/\/api\/modules\/([^/?]+)/.exec(path)?.[1] ?? '');
+    // Source ranges, as the backend answers them: the definition and one
+    // instance, both in the module's file.
+    if (path.endsWith('/source')) {
+      const instance = /\/instances\/([^/]+)\/source$/.exec(path);
+      const range = instance
+        ? { file: 'rtl/top.sv', start_line: 6, end_line: 6 }
+        : { file: graphs[name]?.source?.file ?? 'rtl/top.sv', start_line: graphs[name]?.source?.start_line ?? 1, end_line: graphs[name]?.source?.end_line ?? 1 };
+      return { ok: true, status: 200, text: async () => JSON.stringify(range) };
+    }
+    const body = layout
+      ? options.method === 'PUT' ? { status: 'ok' } : null
+      : graphs[name];
+    if (!layout && !body) return { ok: false, status: 404, text: async () => JSON.stringify({ error: `module not found: ${name}` }) };
+    return { ok: true, status: 200, text: async () => JSON.stringify(body) };
+  };
+  return { fetch, calls };
+}
+
+function extensionOf(options = {}) {
+  const fake = createVscode({ inputValues: options.inputValues ?? ['top'] });
+  const graphs = { top: fixture('top'), leaf: fixture('leaf') };
+  const server = backend(graphs);
+  const original = globalThis.fetch;
+  globalThis.fetch = server.fetch;
+  const extension = loadExtension(fake);
+  const context = { subscriptions: [] };
+  extension.activate(context);
+  return {
+    fake,
+    extension,
+    context,
+    graphs,
+    server,
+    restore: () => {
+      globalThis.fetch = original;
+    },
+  };
+}
+
+const panelOf = (fake) => fake.panels[fake.panels.length - 1];
+const types = (panel) => panel.webview.posted.map((message) => message.type);
+
+test('activate registers every contributed command', () => {
+  const { fake, extension, restore } = extensionOf();
+  try {
+    for (const id of ['liveSchematic.openPreview', 'liveSchematic.refresh', 'liveSchematic.goToSource']) {
+      assert.equal(typeof fake.commands.get(id), 'function', `${id} is registered`);
+    }
+    assert.equal(typeof extension.deactivate, 'function');
+  } finally {
+    restore();
+  }
+});
+
+test('Open Module Preview creates a panel beside the editor and starts a load', async () => {
+  const { fake, restore } = extensionOf();
+  try {
+    await fake.run('liveSchematic.openPreview');
+    assert.equal(fake.errors.length, 0, `the command must not fail: ${fake.errors.join(' | ')}`);
+    assert.equal(fake.panels.length, 1);
+    const panel = panelOf(fake);
+    assert.equal(panel.column, -2, 'ViewColumn.Beside');
+    // The document and the options the webview needs to run any script at all.
+    assert.match(panel.webview.html, /<svg id="diagram"/);
+    assert.equal(panel.webview.options.enableScripts, true);
+    assert.ok(panel.webview.options.localResourceRoots.length > 0, 'media/ is a local resource root');
+    // The load ran: the page gets a busy status and then the render.
+    assert.deepEqual(types(panel), ['busy', 'render']);
+    const render = panel.webview.posted[1];
+    assert.equal(render.graph.name, 'top');
+    assert.deepEqual(render.targets.map((target) => target.name), ['leaf']);
+    assert.deepEqual(render.layout, { nodes: {}, foreign: false, reason: 'empty' });
+  } finally {
+    restore();
+  }
+});
+
+test('the page can ask for a replay after it loads', async () => {
+  const { fake, restore } = extensionOf();
+  try {
+    await fake.run('liveSchematic.openPreview');
+    const panel = panelOf(fake);
+    panel.webview.posted.length = 0;
+    // The page's own first message: everything posted before it was dropped.
+    panel.receive({ type: 'ready' });
+    assert.deepEqual(types(panel), ['render'], 'the last render is re-sent, so a late page is not blank');
+    assert.equal(panel.webview.posted[0].graph.name, 'top');
+  } finally {
+    restore();
+  }
+});
+
+test('an error before the page is ready is replayed too', async () => {
+  const { fake, restore } = extensionOf();
+  try {
+    await fake.run('liveSchematic.openPreview', { module: 'missing', parameters: {} });
+    const panel = panelOf(fake);
+    assert.ok(types(panel).includes('error'), 'the failed load is reported to the page');
+    panel.webview.posted.length = 0;
+    panel.receive({ type: 'ready' });
+    const replay = panel.webview.posted.at(-1);
+    assert.equal(replay.type, 'error', 'a page that loads after a failure still sees the error');
+    assert.match(replay.message, /missing.*not found/i);
+  } finally {
+    restore();
+  }
+});
+
+test('a move from the page is written to that variant\'s layout document', async () => {
+  const { fake, server, restore } = extensionOf();
+  try {
+    await fake.run('liveSchematic.openPreview');
+    const panel = panelOf(fake);
+    panel.receive({ type: 'move', key: 'instance:u_named', x: 240, y: 160 });
+    await new Promise((resolve) => setImmediate(resolve));
+    const write = server.calls.find((call) => call.method === 'PUT');
+    assert.ok(write, 'the drag reached the backend');
+    assert.match(write.url, /\/api\/modules\/top\/layout$/);
+    assert.deepEqual(JSON.parse(write.body), { 'liveSchematic.preview': { version: 1, nodes: { 'instance:u_named': { x: 240, y: 160 } } } });
+    assert.ok(types(panel).includes('status'), 'the save is announced to the page');
+  } finally {
+    restore();
+  }
+});
+
+test('a malformed move is not sent to the backend', async () => {
+  const { fake, server, restore } = extensionOf();
+  try {
+    await fake.run('liveSchematic.openPreview');
+    const panel = panelOf(fake);
+    for (const message of [{ type: 'move', key: 'nope', x: 1, y: 2 }, { type: 'move', key: 'instance:u', x: 'a', y: 2 }, { type: 'move', x: 1, y: 2 }]) {
+      panel.receive(message);
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(server.calls.filter((call) => call.method === 'PUT').length, 0);
+  } finally {
+    restore();
+  }
+});
+
+test('Refresh reloads the open variant', async () => {
+  const { fake, server, restore } = extensionOf();
+  try {
+    await fake.run('liveSchematic.openPreview');
+    const before = server.calls.filter((call) => call.url.endsWith('/api/modules/top')).length;
+    await fake.run('liveSchematic.refresh');
+    const after = server.calls.filter((call) => call.url.endsWith('/api/modules/top')).length;
+    assert.equal(after, before + 1);
+    assert.equal(panelOf(fake).webview.posted.at(-1).type, 'render');
+  } finally {
+    restore();
+  }
+});
+
+test('changing the backend URL reloads the open preview against the new address', async () => {
+  const { fake, server, restore } = extensionOf();
+  try {
+    await fake.run('liveSchematic.openPreview');
+    assert.ok(server.calls[0].url.startsWith('http://127.0.0.1:8080/api/modules/top'));
+    const before = server.calls.length;
+    fake.setSetting('backendUrl', 'http://example.test:9999');
+    // The reload runs on the microtask queue: wait for the new request rather
+    // than assuming it already happened.
+    for (let index = 0; index < 50 && server.calls.length === before; ++index) await new Promise((resolve) => setImmediate(resolve));
+    for (let index = 0; index < 50 && panelOf(fake).webview.posted.at(-1).type !== 'render'; ++index) await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(server.calls.slice(before).some((call) => call.url.startsWith('http://example.test:9999/api/modules/top')), 'the open variant reloads against the new address');
+    assert.equal(panelOf(fake).webview.posted.at(-1).type, 'render', 'the panel shows the reloaded graph');
+  } finally {
+    restore();
+  }
+});
+
+test('opening the same variant twice reuses its panel', async () => {
+  const { fake, restore } = extensionOf();
+  try {
+    await fake.run('liveSchematic.openPreview', 'top');
+    await fake.run('liveSchematic.openPreview', 'top');
+    assert.equal(fake.panels.length, 1, 'one panel per module variant');
+  } finally {
+    restore();
+  }
+});
+
+test('two parameter variants get two panels', async () => {
+  const { fake, restore } = extensionOf();
+  try {
+    fake.graphs;
+    await fake.run('liveSchematic.openPreview', { module: 'top', parameters: {} });
+    await fake.run('liveSchematic.openPreview', { module: 'top', parameters: { W: '4' } });
+    assert.equal(fake.panels.length, 2);
+    assert.deepEqual(fake.panels.map((panel) => panel.title), ['Live Schematic: top', 'Live Schematic: top (W=4)']);
+  } finally {
+    restore();
+  }
+});
+
+test('Go to Source opens the module definition at its first line', async () => {
+  const { fake, restore } = extensionOf({ inputValues: ['top', 'top'] });
+  try {
+    await fake.run('liveSchematic.openPreview');
+    await fake.run('liveSchematic.goToSource');
+    const document = fake.opened.find((entry) => entry.kind === 'document');
+    assert.ok(document, `a source document was opened: ${JSON.stringify(fake.errors)}`);
+    assert.match(document.uri, /rtl\/top\.sv$/);
+    assert.equal(document.selection.start.line, 1, 'start_line 2 becomes 0-based line 1');
+  } finally {
+    restore();
+  }
+});
+
+test('Go to Source from the inspector opens the instance line', async () => {
+  const { fake, restore } = extensionOf();
+  try {
+    await fake.run('liveSchematic.openPreview');
+    panelOf(fake).receive({ type: 'source', module: 'top', kind: 'instance', name: 'u_named' });
+    await new Promise((resolve) => setImmediate(resolve));
+    const document = fake.opened.find((entry) => entry.kind === 'document');
+    assert.ok(document, `the instance source was opened: ${JSON.stringify(fake.errors)}`);
+    assert.match(document.uri, /rtl\/top\.sv$/);
+    assert.equal(document.selection.start.line, 5, 'the instance starts on line 6');
+  } finally {
+    restore();
+  }
+});
+
+test('a missing module is reported to the user and to the page', async () => {
+  const { fake, restore } = extensionOf();
+  try {
+    await fake.run('liveSchematic.openPreview', { module: 'nope', parameters: {} });
+    assert.equal(fake.errors.length, 1);
+    assert.match(fake.errors[0], /nope.*not found/i);
+    assert.equal(panelOf(fake).webview.posted.at(-1).type, 'error');
+  } finally {
+    restore();
+  }
+});

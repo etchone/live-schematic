@@ -1,0 +1,67 @@
+{
+  "name": "live-schematic",
+  "displayName": "Live Schematic",
+  "description": "Preview a SystemVerilog module as a schematic beside the editor, read from the Live Schematic backend.",
+  "version": "0.1.0",
+  "publisher": "live-schematic",
+  "license": "UNLICENSED",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Visualization"
+  ],
+  "activationEvents": [
+    "onCommand:liveSchematic.openPreview",
+    "onCommand:liveSchematic.refresh",
+    "onCommand:liveSchematic.goToSource"
+  ],
+  "main": "./src/extension.js",
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "liveSchematic.openPreview",
+        "title": "Open Module Preview",
+        "category": "Live Schematic"
+      },
+      {
+        "command": "liveSchematic.refresh",
+        "title": "Refresh Preview",
+        "category": "Live Schematic"
+      },
+      {
+        "command": "liveSchematic.goToSource",
+        "title": "Go to Source…",
+        "category": "Live Schematic"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "liveSchematic.refresh",
+          "when": "liveSchematic.previewOpen"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Live Schematic",
+      "properties": {
+        "liveSchematic.backendUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8080",
+          "description": "Base URL of the Live Schematic backend. The extension host makes every request; the preview page has no network access of its own."
+        },
+        "liveSchematic.requestTimeoutMs": {
+          "type": "integer",
+          "default": 8000,
+          "minimum": 500,
+          "description": "Timeout of one backend request, in milliseconds."
+        }
+      }
+    }
+  }
+}

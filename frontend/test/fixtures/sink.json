@@ -1,0 +1,29 @@
+{
+  "blocks": [],
+  "domains": [],
+  "instances": [],
+  "layout": null,
+  "logic_blocks": [],
+  "name": "sink",
+  "nets": [
+    {
+      "bit_width": 1,
+      "data_type": "wire",
+      "endpoints": [],
+      "name": "d"
+    }
+  ],
+  "parameters": {},
+  "ports": [
+    {
+      "bit_width": 1,
+      "direction": "input",
+      "name": "d"
+    }
+  ],
+  "source": {
+    "file": "rtl/sink.sv",
+    "start_line": 1,
+    "end_line": 2
+  }
+}

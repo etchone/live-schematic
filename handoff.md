@@ -84,7 +84,13 @@ cmake --build backend/build/current --parallel 4
 PYTHONDONTWRITEBYTECODE=1 ctest --test-dir backend/build/current --output-on-failure
 ```
 
-## 下一节点与提交
+## VS Code 原理图预览
+
+扩展在编辑器旁显示 draw.io 风格的网格原理图。模块框有端口，正交连线的箭头指向消费端，时钟域以颜色区分，使能单独标注。拖动实例和功能块会保存到当前模块变体的布局文档。预览支持刷新和实例源码定位。[安装与使用](<frontend/README.md>)
+
+离线前端回归通过 61/61。另在 VS Code 1.149.0 中从 VSIX 安装，连接本地后端，实际验证了原理图、同步和异步复位的分域、拖动布局写回、刷新恢复、实例源码行定位和模块不存在时的错误界面。桌面拖动验证的释放点位于预览画布内。
+
+## 后续事项与提交
 
 记录中的三个后续节点（参数变体、generate/数组层级展开、函数体读写依赖）、逻辑块归属、布局写入、布局按参数独立、布局改为模块变体级文档、以及同步复位与使能均已完成并提交。CoralNPU 的 83 个设计文件已通过清单校验，`Aligner`、`MultiFifo`、`handshake_ff`、`edff`、`cdffr` 已通过 RTL 语义验收。其中 `packed struct` 的整体级行为由回归覆盖。成员级方案和按需解析的历史决策见下文。
 

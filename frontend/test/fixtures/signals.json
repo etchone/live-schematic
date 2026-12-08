@@ -1,0 +1,382 @@
+{
+  "blocks": [
+    {
+      "accesses": [
+        {
+          "net": "a",
+          "role": "write"
+        },
+        {
+          "net": "b",
+          "role": "read"
+        },
+        {
+          "net": "c",
+          "role": "read"
+        }
+      ],
+      "domain_id": null,
+      "enables": [],
+      "kind": "assign",
+      "name": "assign@6089434014292587876",
+      "source": {
+        "end_line": 11,
+        "file": "rtl/signal_flow.sv",
+        "start_line": 11
+      }
+    },
+    {
+      "accesses": [
+        {
+          "net": "q_async",
+          "role": "write"
+        },
+        {
+          "net": "b",
+          "role": "read"
+        }
+      ],
+      "domain_id": "clk:posedge:rst_n:negedge",
+      "enables": [],
+      "kind": "always",
+      "name": "always@12290643383460525354",
+      "source": {
+        "end_line": 18,
+        "file": "rtl/signal_flow.sv",
+        "start_line": 13
+      }
+    },
+    {
+      "accesses": [
+        {
+          "net": "q_ff",
+          "role": "write"
+        },
+        {
+          "net": "c",
+          "role": "read"
+        }
+      ],
+      "domain_id": "clk:posedge:rst_n:negedge",
+      "enables": [],
+      "kind": "always_ff",
+      "name": "always_ff@12509683876659186542",
+      "source": {
+        "end_line": 23,
+        "file": "rtl/signal_flow.sv",
+        "start_line": 20
+      }
+    },
+    {
+      "accesses": [
+        {
+          "net": "q_sync",
+          "role": "write"
+        },
+        {
+          "net": "b",
+          "role": "read"
+        },
+        {
+          "net": "c",
+          "role": "read"
+        }
+      ],
+      "domain_id": "clk:posedge:sync_reset:sync",
+      "enables": [],
+      "kind": "always",
+      "name": "always@13853887874010937621",
+      "source": {
+        "end_line": 28,
+        "file": "rtl/signal_flow.sv",
+        "start_line": 25
+      }
+    },
+    {
+      "accesses": [
+        {
+          "net": "q_neg",
+          "role": "write"
+        },
+        {
+          "net": "c",
+          "role": "read"
+        }
+      ],
+      "domain_id": "clk:negedge",
+      "enables": [],
+      "kind": "always",
+      "name": "always@5028635968005765175",
+      "source": {
+        "end_line": 31,
+        "file": "rtl/signal_flow.sv",
+        "start_line": 30
+      }
+    },
+    {
+      "accesses": [
+        {
+          "net": "q_fast",
+          "role": "write"
+        },
+        {
+          "net": "c",
+          "role": "read"
+        }
+      ],
+      "domain_id": "fast_clk:posedge:clear:posedge",
+      "enables": [],
+      "kind": "always",
+      "name": "always@16108925255468256831",
+      "source": {
+        "end_line": 36,
+        "file": "rtl/signal_flow.sv",
+        "start_line": 33
+      }
+    },
+    {
+      "accesses": [
+        {
+          "net": "q_comb",
+          "role": "write"
+        },
+        {
+          "net": "b",
+          "role": "read"
+        },
+        {
+          "net": "c",
+          "role": "read"
+        }
+      ],
+      "domain_id": null,
+      "enables": [],
+      "kind": "always",
+      "name": "always@5227195842697558589",
+      "source": {
+        "end_line": 38,
+        "file": "rtl/signal_flow.sv",
+        "start_line": 38
+      }
+    }
+  ],
+  "domains": [
+    {
+      "clock": "clk",
+      "edge": "posedge",
+      "id": "clk:posedge:rst_n:negedge",
+      "reset": "rst_n",
+      "reset_edge": "negedge",
+      "reset_kind": "async"
+    },
+    {
+      "clock": "clk",
+      "edge": "posedge",
+      "id": "clk:posedge:sync_reset:sync",
+      "reset": "sync_reset",
+      "reset_edge": null,
+      "reset_kind": "sync"
+    },
+    {
+      "clock": "clk",
+      "edge": "negedge",
+      "id": "clk:negedge",
+      "reset": null,
+      "reset_edge": null,
+      "reset_kind": null
+    },
+    {
+      "clock": "fast_clk",
+      "edge": "posedge",
+      "id": "fast_clk:posedge:clear:posedge",
+      "reset": "clear",
+      "reset_edge": "posedge",
+      "reset_kind": "async"
+    }
+  ],
+  "instances": [
+    {
+      "name": "u_sink",
+      "parameters": {},
+      "source": {
+        "end_line": 9,
+        "file": "rtl/signal_flow.sv",
+        "start_line": 9
+      },
+      "target": "sink"
+    }
+  ],
+  "layout": null,
+  "logic_blocks": [],
+  "name": "signals",
+  "nets": [
+    {
+      "bit_width": 1,
+      "data_type": "wire logic",
+      "endpoints": [],
+      "name": "b"
+    },
+    {
+      "bit_width": 1,
+      "data_type": "wire logic",
+      "endpoints": [],
+      "name": "c"
+    },
+    {
+      "bit_width": 1,
+      "data_type": "wire logic",
+      "endpoints": [],
+      "name": "clk"
+    },
+    {
+      "bit_width": 1,
+      "data_type": "wire logic",
+      "endpoints": [],
+      "name": "rst_n"
+    },
+    {
+      "bit_width": 1,
+      "data_type": "wire logic",
+      "endpoints": [],
+      "name": "sync_reset"
+    },
+    {
+      "bit_width": 1,
+      "data_type": "wire logic",
+      "endpoints": [],
+      "name": "fast_clk"
+    },
+    {
+      "bit_width": 1,
+      "data_type": "wire logic",
+      "endpoints": [],
+      "name": "clear"
+    },
+    {
+      "bit_width": 1,
+      "data_type": "wire",
+      "endpoints": [
+        {
+          "instance": "u_sink",
+          "port": "d",
+          "role": "consumer"
+        }
+      ],
+      "name": "a"
+    },
+    {
+      "bit_width": 1,
+      "data_type": "logic",
+      "endpoints": [],
+      "name": "q_async"
+    },
+    {
+      "bit_width": 1,
+      "data_type": "logic",
+      "endpoints": [],
+      "name": "q_ff"
+    },
+    {
+      "bit_width": 1,
+      "data_type": "logic",
+      "endpoints": [],
+      "name": "q_sync"
+    },
+    {
+      "bit_width": 1,
+      "data_type": "logic",
+      "endpoints": [],
+      "name": "q_neg"
+    },
+    {
+      "bit_width": 1,
+      "data_type": "logic",
+      "endpoints": [],
+      "name": "q_fast"
+    },
+    {
+      "bit_width": 1,
+      "data_type": "logic",
+      "endpoints": [],
+      "name": "q_comb"
+    }
+  ],
+  "parameters": {},
+  "ports": [
+    {
+      "bit_width": 1,
+      "direction": "input",
+      "name": "b"
+    },
+    {
+      "bit_width": 1,
+      "direction": "input",
+      "name": "c"
+    },
+    {
+      "bit_width": 1,
+      "direction": "input",
+      "name": "clk"
+    },
+    {
+      "bit_width": 1,
+      "direction": "input",
+      "name": "rst_n"
+    },
+    {
+      "bit_width": 1,
+      "direction": "input",
+      "name": "sync_reset"
+    },
+    {
+      "bit_width": 1,
+      "direction": "input",
+      "name": "fast_clk"
+    },
+    {
+      "bit_width": 1,
+      "direction": "input",
+      "name": "clear"
+    },
+    {
+      "bit_width": 1,
+      "direction": "output",
+      "name": "a"
+    },
+    {
+      "bit_width": 1,
+      "direction": "output",
+      "name": "q_async"
+    },
+    {
+      "bit_width": 1,
+      "direction": "output",
+      "name": "q_ff"
+    },
+    {
+      "bit_width": 1,
+      "direction": "output",
+      "name": "q_sync"
+    },
+    {
+      "bit_width": 1,
+      "direction": "output",
+      "name": "q_neg"
+    },
+    {
+      "bit_width": 1,
+      "direction": "output",
+      "name": "q_fast"
+    },
+    {
+      "bit_width": 1,
+      "direction": "output",
+      "name": "q_comb"
+    }
+  ],
+  "source": {
+    "file": "rtl/signal_flow.sv",
+    "start_line": 4,
+    "end_line": 39
+  }
+}

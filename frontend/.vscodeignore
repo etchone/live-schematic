@@ -1,0 +1,7 @@
+# Packaging excludes. The page loads media/scene.js, media/ui.js and
+# media/webview.css at runtime; src/ is the extension host. Everything here is
+# test source or editor scratch, never needed at runtime.
+test/**
+.vscode-test/**
+*.log
+node_modules/**

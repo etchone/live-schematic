@@ -1,0 +1,40 @@
+{
+  "blocks": [],
+  "domains": [],
+  "instances": [],
+  "layout": null,
+  "logic_blocks": [],
+  "name": "leaf",
+  "nets": [
+    {
+      "bit_width": 1,
+      "data_type": "wire",
+      "endpoints": [],
+      "name": "din"
+    },
+    {
+      "bit_width": 1,
+      "data_type": "logic",
+      "endpoints": [],
+      "name": "dout"
+    }
+  ],
+  "parameters": {},
+  "ports": [
+    {
+      "bit_width": 1,
+      "direction": "input",
+      "name": "din"
+    },
+    {
+      "bit_width": 1,
+      "direction": "output",
+      "name": "dout"
+    }
+  ],
+  "source": {
+    "file": "rtl/leaf.sv",
+    "start_line": 1,
+    "end_line": 2
+  }
+}

@@ -1,0 +1,167 @@
+'use strict';
+
+// The preview's model, without `vscode`. Extension.js supplies the requests and
+// the panels; this file decides what to request, in which order, and what the
+// page receives. node:test drives it with a scripted client.
+//
+// A load of one preview:
+//   1. GET /api/modules/<m>[?params]          the graph of one variant
+//   2. GET /api/modules/<t>[?params]          the target graph of each distinct
+//                                             instance target, for its pins
+// The layout document comes from the graph itself (its `layout` field), so a
+// failed read can never be mistaken for "no document": a failed graph read is
+// an error and nothing is ever written over an unread document.
+//
+// Moves are saved through one queue per preview: each save re-reads the latest
+// document, records its point and writes the whole document back, so two
+// drags in a row cannot overwrite each other out of order.
+
+const { readLayout, withPoint } = require('./layout');
+const { variantKey } = require('../media/scene');
+
+// One graph read answered with JSON but not with this module: the backend's
+// routing or the URL is wrong, and drawing it would show the wrong schematic.
+function checkGraph(graph, module) {
+  if (!graph || typeof graph !== 'object' || Array.isArray(graph)) throw new Error(`The backend did not answer with a module graph for ${JSON.stringify(module)}.`);
+  if (graph.name !== module) throw new Error(`The backend answered ${JSON.stringify(module)} with the graph of ${JSON.stringify(graph.name)}.`);
+  for (const field of ['ports', 'instances', 'nets', 'blocks', 'domains']) {
+    if (!Array.isArray(graph[field])) throw new Error(`The graph of ${JSON.stringify(module)} has no ${field} list.`);
+  }
+  return graph;
+}
+
+class PreviewModel {
+  constructor({ client, onUpdate, onStatus }) {
+    this.client = client;
+    this.onUpdate = onUpdate ?? (() => {});
+    this.onStatus = onStatus ?? (() => {});
+    this.request = null;
+    this.generation = 0;
+    this.phase = 'empty'; // empty | loading | ready | error
+    this.layout = readLayout(null);
+  }
+
+  // The variant this preview shows, or null before the first load.
+  get variant() {
+    return this.request;
+  }
+
+  title() {
+    if (!this.request) return 'Live Schematic';
+    const parameters = Object.entries(this.request.parameters);
+    return parameters.length ? `${this.request.module} (${parameters.map(([key, value]) => `${key}=${value}`).join(', ')})` : this.request.module;
+  }
+
+  // Drops a superseded load: the panel was closed or another module was asked
+  // for before the answer arrived.
+  dispose() {
+    this.generation += 1;
+    this.request?.controller?.abort();
+  }
+
+  // Re-sends the last message, for a page that finished loading after it: the
+  // page reports `ready` once, and anything posted before that is dropped, so a
+  // fast error or a cached render must be replayed rather than lost.
+  replay() {
+    if (this.last) this.onUpdate(this.last);
+  }
+
+  // Shows another module or variant and loads it.
+  async open(request) {
+    this.request = { module: request.module, parameters: { ...(request.parameters ?? {}) } };
+    this.layout = readLayout(null);
+    return this.reload();
+  }
+
+  // Reloads the current variant. A newer load supersedes a running one.
+  async reload() {
+    if (!this.request) return;
+    const generation = ++this.generation;
+    this.request.controller?.abort();
+    const controller = new AbortController();
+    this.request.controller = controller;
+    this.phase = 'loading';
+    this.last = null;
+    this.onUpdate({ type: 'busy', text: `Loading ${this.title()}…` });
+    const { module, parameters } = this.request;
+    try {
+      const graph = checkGraph(await this.client.getGraph(module, parameters, controller.signal), module);
+      if (generation !== this.generation) return;
+      const notices = [];
+      const targets = [];
+      const wanted = new Map();
+      for (const instance of graph.instances ?? []) {
+        // One target module can be instantiated with several parameter
+        // combinations, and the backend publishes each as a separate variant
+        // with its own ports. The graph name alone is not a key.
+        const key = variantKey(instance.target, instance.parameters);
+        if (!wanted.has(key)) wanted.set(key, { module: instance.target, parameters: { ...(instance.parameters ?? {}) } });
+      }
+      for (const target of wanted.values()) {
+        try {
+          const targetGraph = checkGraph(await this.client.getGraph(target.module, target.parameters, controller.signal), target.module);
+          if (generation !== this.generation) return;
+          targets.push(targetGraph);
+        } catch (error) {
+          if (generation !== this.generation) return;
+          const variant = Object.entries(target.parameters).map(([key, value]) => `${key}=${value}`).join(', ');
+          notices.push(`Pins of ${target.module}${variant ? ` (${variant})` : ''} are not shown: ${error.message}`);
+        }
+      }
+      this.layout = readLayout(graph.layout ?? null);
+      this.phase = 'ready';
+      this.last = {
+        type: 'render',
+        graph,
+        targets,
+        layout: { nodes: this.layout.nodes, foreign: this.layout.foreign, reason: this.layout.reason },
+        notices,
+      };
+      this.onUpdate(this.last);
+    } catch (error) {
+      // A superseded load was aborted by reload/dispose: the newer load owns
+      // the panel, so this error must not reach the page.
+      if (generation !== this.generation) return;
+      this.phase = 'error';
+      this.error = error;
+      this.last = { type: 'error', title: `Could not load ${this.title()}`, message: error.message, url: error.url ?? null };
+      this.onUpdate(this.last);
+    }
+  }
+
+  // Records one dragged node. Queued: only one save runs at a time, and every
+  // save starts from the document the backend holds, so a burst of drags ends
+  // with every point stored.
+  savePosition(key, x, y) {
+    const save = async () => {
+      if (!this.request || this.layout.foreign) {
+        this.onStatus('Position not saved: the stored layout document is read-only.');
+        return { written: false };
+      }
+      const { module, parameters } = this.request;
+      try {
+        const stored = await this.client.getLayout(module, parameters);
+        const current = readLayout(stored);
+        if (current.foreign) {
+          // The stored document changed to one this preview cannot read since
+          // it loaded (another editor wrote it). It stays untouched.
+          this.layout = current;
+          this.onStatus(`Position not saved: ${current.reason}.`);
+          return { written: false };
+        }
+        const document = withPoint(current.document, key, x, y);
+        await this.client.putLayout(module, parameters, document);
+        this.layout = { ...readLayout(document), document };
+        this.onStatus(`Saved ${key} at ${Math.round(x)}, ${Math.round(y)}.`);
+        return { written: true };
+      } catch (error) {
+        this.onStatus(`Position not saved: ${error.message}`);
+        return { written: false };
+      }
+    };
+    this.queue = (this.queue ?? Promise.resolve()).then(save, save);
+    return this.queue;
+  }
+}
+
+module.exports = { PreviewModel };

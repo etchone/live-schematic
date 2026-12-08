@@ -1,0 +1,117 @@
+{
+  "blocks": [],
+  "domains": [],
+  "instances": [
+    {
+      "name": "u_named",
+      "parameters": {},
+      "source": {
+        "file": "rtl/top.sv",
+        "start_line": 6,
+        "end_line": 6
+      },
+      "target": "leaf"
+    },
+    {
+      "name": "u_positional",
+      "parameters": {},
+      "source": {
+        "file": "rtl/top.sv",
+        "start_line": 7,
+        "end_line": 7
+      },
+      "target": "leaf"
+    },
+    {
+      "name": "u_tail",
+      "parameters": {},
+      "source": {
+        "file": "rtl/top.sv",
+        "start_line": 8,
+        "end_line": 8
+      },
+      "target": "leaf"
+    }
+  ],
+  "layout": null,
+  "logic_blocks": [],
+  "name": "top",
+  "nets": [
+    {
+      "bit_width": 1,
+      "data_type": "wire logic",
+      "endpoints": [
+        {
+          "instance": "u_named",
+          "port": "din",
+          "role": "consumer"
+        }
+      ],
+      "name": "stimulus"
+    },
+    {
+      "bit_width": 1,
+      "data_type": "wire",
+      "endpoints": [
+        {
+          "instance": "u_tail",
+          "port": "dout",
+          "role": "driver"
+        }
+      ],
+      "name": "result"
+    },
+    {
+      "bit_width": 1,
+      "data_type": "wire",
+      "endpoints": [
+        {
+          "instance": "u_named",
+          "port": "dout",
+          "role": "driver"
+        },
+        {
+          "instance": "u_positional",
+          "port": "din",
+          "role": "consumer"
+        }
+      ],
+      "name": "relay_wire"
+    },
+    {
+      "bit_width": 1,
+      "data_type": "logic",
+      "endpoints": [
+        {
+          "instance": "u_positional",
+          "port": "dout",
+          "role": "driver"
+        },
+        {
+          "instance": "u_tail",
+          "port": "din",
+          "role": "consumer"
+        }
+      ],
+      "name": "relay_logic"
+    }
+  ],
+  "parameters": {},
+  "ports": [
+    {
+      "bit_width": 1,
+      "direction": "input",
+      "name": "stimulus"
+    },
+    {
+      "bit_width": 1,
+      "direction": "output",
+      "name": "result"
+    }
+  ],
+  "source": {
+    "file": "rtl/top.sv",
+    "start_line": 2,
+    "end_line": 10
+  }
+}

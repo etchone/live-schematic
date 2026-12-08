@@ -1,0 +1,105 @@
+/* Live Schematic preview. Every structural colour is a VS Code theme token, so
+   light, dark and high-contrast themes come from the editor. Clock domains are
+   the only computed colours (see ui.js); their lightness follows the theme kind
+   that this sheet's selectors stamp on the body. */
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex;
+  flex-direction: column;
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+  color: var(--vscode-editor-foreground);
+  background: var(--vscode-editor-background);
+  --border: var(--vscode-panel-border, color-mix(in srgb, currentColor 25%, transparent));
+  --chrome: var(--vscode-sideBar-background, var(--vscode-editor-background));
+  --shape: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+}
+body[data-state="error"] main,
+body[data-state="error"] #legend { display: none; }
+
+header {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--chrome);
+}
+header h1 { font-size: 1em; font-weight: 600; margin: 0; }
+.chip { padding: 0 8px; border: 1px solid var(--border); border-radius: 10px; color: var(--vscode-descriptionForeground); font-size: .9em; }
+.badge { padding: 0 8px; border-radius: 10px; font-size: .85em; color: var(--vscode-badge-foreground); background: var(--vscode-badge-background); }
+.badge[data-foreign="true"] { color: var(--vscode-editorWarning-foreground); background: color-mix(in srgb, var(--vscode-editorWarning-foreground) 18%, transparent); }
+button {
+  font: inherit; padding: 2px 10px; border: 1px solid var(--vscode-button-border, transparent); border-radius: 3px;
+  color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); cursor: pointer;
+}
+button:hover { background: var(--vscode-button-secondaryHoverBackground); }
+button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+
+#notice { padding: 6px 12px; border-bottom: 1px solid var(--border); color: var(--vscode-editorWarning-foreground); }
+#notice p { margin: 2px 0; }
+#error { margin: 16px; padding: 12px 14px; border-left: 3px solid var(--vscode-errorForeground); background: color-mix(in srgb, var(--vscode-errorForeground) 10%, transparent); }
+#error h2 { margin: 0 0 6px; font-size: 1em; color: var(--vscode-errorForeground); }
+#error code { font-family: var(--vscode-editor-font-family); word-break: break-all; color: var(--vscode-descriptionForeground); }
+
+main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+main[data-inspector="open"] { grid-template-columns: minmax(0, 1fr) 300px; }
+#canvas-wrap { overflow: auto; min-width: 0; background: var(--vscode-editor-background); }
+#diagram { display: block; }
+aside { overflow: auto; padding: 10px 12px; border-left: 1px solid var(--border); background: var(--chrome); }
+aside h2 { margin: 0 0 6px; font-size: .95em; }
+aside dl { margin: 0 0 12px; }
+aside .pair { display: grid; grid-template-columns: 92px 1fr; gap: 2px 8px; font-size: .9em; }
+aside dt { color: var(--vscode-descriptionForeground); }
+aside dd { margin: 0; word-break: break-word; }
+aside ul { margin: 0 0 12px; padding-left: 18px; font-size: .9em; font-family: var(--vscode-editor-font-family); }
+
+#legend { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 4px 12px; border-top: 1px solid var(--border); background: var(--chrome); font-size: .85em; color: var(--vscode-descriptionForeground); }
+#legend .item { display: inline-flex; align-items: center; gap: 5px; }
+#legend .swatch { width: 11px; height: 11px; border-radius: 2px; border: 1px solid var(--border); }
+#legend .swatch.plain { border-style: dashed; }
+#legend .line { display: inline-block; width: 22px; border-top: 1px solid currentColor; }
+#legend .line.thick { border-top-width: 3px; }
+#legend .line.arrow { border-top-style: dashed; }
+#status { padding: 3px 12px; border-top: 1px solid var(--border); min-height: 1.7em; font-size: .85em; color: var(--vscode-descriptionForeground); background: var(--chrome); }
+
+/* ---- canvas ---------------------------------------------------------- */
+svg .grid-minor { fill: none; stroke: var(--vscode-editorIndentGuide-background1, color-mix(in srgb, currentColor 8%, transparent)); stroke-width: 1; }
+svg .grid-major { fill: none; stroke: var(--vscode-editorIndentGuide-background1, color-mix(in srgb, currentColor 16%, transparent)); stroke-width: 1; }
+
+/* flat draw.io-style shapes: a title band, a hairline border, square ports */
+.symbol .body { fill: var(--shape); stroke: var(--vscode-panel-border, color-mix(in srgb, currentColor 55%, transparent)); stroke-width: 1.2; }
+.symbol.kind-instance .body { fill: var(--vscode-sideBarSectionHeader-background, var(--shape)); }
+.symbol .domain-bar { opacity: .95; }
+.symbol .title { fill: var(--vscode-editor-foreground); font-size: 12.5px; font-weight: 600; }
+.symbol .sub { fill: var(--vscode-descriptionForeground); font-size: 10.5px; }
+.symbol .pin-label { fill: var(--vscode-editor-foreground); font-size: 10.5px; }
+.symbol .pin-control { fill: var(--domain, var(--vscode-descriptionForeground)); font-size: 10.5px; font-style: italic; }
+.symbol .flag { fill: var(--vscode-editorWarning-foreground); font-size: 10px; }
+.symbol .port-dot { fill: var(--vscode-editor-background); stroke: var(--vscode-panel-border, currentColor); stroke-width: 1; }
+.symbol .port-dot.control { fill: var(--domain, currentColor); }
+.symbol .badge rect { fill: var(--vscode-badge-background); }
+.symbol .badge text { fill: var(--vscode-badge-foreground); font-size: 9.5px; }
+.symbol:hover .body { stroke: var(--vscode-focusBorder); }
+.symbol.selected .body { stroke: var(--vscode-focusBorder); stroke-width: 2; }
+.symbol.unresolved .body { stroke-dasharray: 4 3; }
+.row .body { fill: var(--shape); stroke: var(--vscode-panel-border, color-mix(in srgb, currentColor 45%, transparent)); stroke-width: 1; }
+.row .label { fill: var(--vscode-editor-foreground); font-size: 11px; }
+.row .tag { fill: var(--vscode-descriptionForeground); font-size: 9.5px; }
+.row:hover .body, .row.selected .body { stroke: var(--vscode-focusBorder); stroke-width: 1.8; }
+.symbol:focus, .row:focus { outline: none; }
+
+/* wires: orthogonal, arrow at the consumer, thicker for buses and fan-out */
+.wire .wire-line { fill: none; stroke: var(--vscode-editor-foreground); stroke-linejoin: round; opacity: .8; }
+.wire .arrow { fill: var(--vscode-editor-foreground); opacity: .85; }
+.wire.weight-fanout .wire-line { opacity: .95; }
+.wire.weight-multi .wire-line { stroke: var(--vscode-editorWarning-foreground); }
+.wire.dir-undriven .wire-line { stroke-dasharray: 5 4; opacity: .55; }
+.wire.dir-dangling .wire-line { stroke: var(--vscode-descriptionForeground); }
+.wire:hover .wire-line, .wire.selected .wire-line { stroke: var(--vscode-focusBorder); opacity: 1; }
+.wire:hover .arrow, .wire.selected .arrow { fill: var(--vscode-focusBorder); opacity: 1; }
+
+/* selection: dashed outline and eight square handles, like a diagram editor */
+.handles .selection-outline { fill: none; stroke: var(--vscode-focusBorder); stroke-dasharray: 4 3; stroke-width: 1; }
+.handles .selection-handle { fill: var(--vscode-editor-background); stroke: var(--vscode-focusBorder); stroke-width: 1.4; }
+
+body[data-kind="light"] { color-scheme: light; }
+body[data-kind="dark"], body[data-kind="high-contrast"] { color-scheme: dark; }
