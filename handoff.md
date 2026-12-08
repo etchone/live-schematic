@@ -2,7 +2,7 @@
 
 ## 当前节点
 
-后端已完成「启动与查询」「信号分析」「重解析与持久化」「预处理与头文件快照」「参数变体查询」「复杂层级与 generate 展开」「函数体内读写依赖」「逻辑块归属」「实例与线网的布局写入」「布局按参数独立」「布局改为模块变体级文档」「同步复位与使能」「文件列表 `-f`/`-v` 和模块声明索引」与「按需解析」验收。服务端默认使用 Slang C++ 12.2.0 分析 RTL，只读源文件；Release 严格告警构建通过 16/16 组 CTest，离线输入构建通过 1/1 组测试。[规格](<SPEC.md>) · [架构](<BACKEND_ARCHITECTURE.md>) · [路线图](<ROADMAP.md>)
+后端已完成「启动与查询」「信号分析」「重解析与持久化」「预处理与头文件快照」「参数变体查询」「复杂层级与 generate 展开」「函数体内读写依赖」「逻辑块归属」「实例与线网的布局写入」「布局按参数独立」「布局改为模块变体级文档」「同步复位与使能」「文件列表 `-f`/`-v` 和模块声明索引」与「按需解析」「rescan 清理」验收。服务端默认使用 Slang C++ 12.2.0 分析 RTL，只读源文件。Release 严格告警构建通过 18/18 组 CTest，离线输入构建通过 1/1 组测试。[规格](<SPEC.md>) · [架构](<BACKEND_ARCHITECTURE.md>) · [路线图](<ROADMAP.md>)
 
 ## 后端接口
 
@@ -14,7 +14,8 @@
 
 | 请求 | 行为 |
 | --- | --- |
-| `GET /api/modules/<name>` | 查询模块图；可附加参数覆盖选择变体。 |
+| `POST /api/rescan` | 重读已载入清单中的普通源码并重建声明索引。清理已确认失去普通声明的模块、全部参数变体及级联数据，保留布局。成功返回 `200 {"status":"ok"}`。读输入失败返回 `422`，写库失败返回 `500` 并回滚。 |
+| `GET /api/modules/<name>` | 查询模块图，可通过参数覆盖选择变体。 |
 | `GET /api/modules/<name>/source` | 查询模块所在的文件与行范围。 |
 | `GET /api/modules/<name>/instances/<instance>/source` | 查询实例所在的文件与行范围；实例名可为展开后的层级名（如 `g[0].u`）。 |
 | `GET /api/modules/<name>/logic-blocks` | 查询逻辑块及其成员归属。 |
@@ -85,11 +86,11 @@ PYTHONDONTWRITEBYTECODE=1 ctest --test-dir backend/build/current --output-on-fai
 
 ## 下一节点与提交
 
-记录中的三个后续节点（参数变体、generate/数组层级展开、函数体读写依赖）、逻辑块归属、布局写入、布局按参数独立、布局改为模块变体级文档、以及同步复位与使能均已完成并提交。CoralNPU 的 83 个设计文件已通过清单校验，`Aligner`、`MultiFifo`、`handshake_ff`、`edff`、`cdffr` 已通过 RTL 语义验收。`packed struct` 的整体级建模已可用（类型名、总位宽、端口与线网发布、读写关系均经手工探测确认正确，但**尚无回归测试覆盖**），成员级视图经用户裁定**暂缓**，调研结论与实现方案已存档于 [STRUCT_TYPES_DESIGN.md](<STRUCT_TYPES_DESIGN.md>)，恢复时不必重新调研。按需解析改造已完成 2b-A：启动只扫描声明、请求即 top 按需解析、`module_inputs` 与 mtime 过期检测、`-v` 触达补录索引、解析环境整体保存（`analysis_config`）。整体方案、17 条原决策与实施期新增的 6 条裁定（定位三级顺序、404/422 分工、配置指纹、Slang 顶层无参数覆盖、`module_inputs` 范围、未触达模块不发布）见 [ON_DEMAND_ANALYSIS_DESIGN.md](<ON_DEMAND_ANALYSIS_DESIGN.md>)。
+记录中的三个后续节点（参数变体、generate/数组层级展开、函数体读写依赖）、逻辑块归属、布局写入、布局按参数独立、布局改为模块变体级文档、以及同步复位与使能均已完成并提交。CoralNPU 的 83 个设计文件已通过清单校验，`Aligner`、`MultiFifo`、`handshake_ff`、`edff`、`cdffr` 已通过 RTL 语义验收。其中 `packed struct` 的整体级行为由回归覆盖。成员级方案和按需解析的历史决策见下文。
 
-下一节点是 **2b-B：rescan 清理**，交付 `POST /api/rescan`（重扫普通源码重建索引、识别声明已消失的模块并删除其级联数据），同时要裁定「清理时是否删除 `module_layouts` 中对应文档」（设计文档 5.3 只给了「建议默认保留」）。还有一处已知限制需要用户裁定：`GET /api/modules/<name>?P=V` 只能选中该模块闭包里已出现的参数组合，因为 Slang 的 `CompilationOptions::topModules` 只有名字集合、不支持参数覆盖；若要支持任意组合，需要合成 wrapper 模块或改用别的手段。
-
-其余按路线图推进：VS Code 前端；规格待确认项（其余编译选项范围、顶层参数缺省处理、同步复位的有效极性）仍需用户裁定。
+- 2b-B 已交付。`POST /api/rescan` 重读现有清单中的普通源码，清理失去普通声明的模块。同名声明跨文件移动会保留模块和布局，过期图在下次查询时从新位置解析。失败时索引和清理整体回滚。[清理回归](<backend/tests/test_rescan.py>) · [重扫设计](<ON_DEMAND_ANALYSIS_DESIGN.md#L128>)
+- `packed struct` 的整体级回归覆盖限定类型名、总位宽、实例连接、整体读写，以及 include 内类型变更后的重解析。成员级视图按原决定暂缓。单独的普通源码 `package` 中类型变化缺少变体过期记录，已独立复现。[结构体回归](<backend/tests/test_struct_types.py>) · [成员级方案](<STRUCT_TYPES_DESIGN.md>)
+- `GET /api/modules/<name>?P=V` 仍只能选中已发布的参数组合。Slang 的顶层 API 只接受模块名。其余待确认项包括编译选项范围、无默认值的顶层参数和同步复位有效极性。[规格待确认事项](<SPEC.md#L93>)
 
 ### 布局的已定语义与待确认项
 
@@ -98,7 +99,7 @@ PYTHONDONTWRITEBYTECODE=1 ctest --test-dir backend/build/current --output-on-fai
 3. **布局作用域是所属模块图，单层坐标。** 不是相对父元素的多层嵌套：`instances.parent_instance_id` 未由分析结果填充，实例间没有父子关系，子模块内部作为独立模块图不并入父图。若前端需要层层展开子模块，由前端在文档内部自行区分展开上下文，后端不参与。
 4. **文档对后端不透明。** 后端只校验是 JSON 对象，不解释 `version` 或任何内部字段。文档内如何标识实例与线网、对象被删除或改名后如何清理孤儿条目，都属前端职责。
 
-仍未裁定的布局事项：文档的并发写入（当前整体替换、后写者为准，前端落地后再决定是否引入版本号与条件写入），以及是否需要提供文档内容的一致性检查。rescan 清理过期模块时是否连带删除这些模块的布局文档也尚未裁定（见「下一节点」）。
+仍未裁定的布局事项包括并发写入与一致性检查。当前 `PUT` 整体替换文档，后写者为准。rescan 保留所有布局文档。
 
 后端只读 RTL 源文件、头文件与 v list，所有持久化都写入 SQLite。[按需解析回归](<backend/tests/test_on_demand.py>) · [语义回归](<backend/tests/test_coralnpu_graph.py>) · [预处理回归](<backend/tests/test_preprocess.py>) · [变体回归](<backend/tests/test_parameter_variants.py>) · [层级回归](<backend/tests/test_generate_hierarchy.py>) · [函数回归](<backend/tests/test_function_access.py>) · [逻辑块回归](<backend/tests/test_logic_blocks.py>) · [布局回归](<backend/tests/test_module_layouts.py>)
 
