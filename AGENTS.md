@@ -6,15 +6,17 @@
 
 | 路径 | 作用 |
 | --- | --- |
-| `SPEC.md` | 软件需求规格，含编号条款与待确认事项。 |
-| `ROADMAP.md` | 版本范围：首版、后续、交付版本待定。 |
-| `BACKEND_ARCHITECTURE.md` | 后端架构、接口、重解析流程与待定设计。 |
+| `docs/README.md` | 文档索引、职责、状态和事实归属。 |
+| `docs/SPEC.md` | 软件需求规格，含接口要求与待确认事项。 |
+| `docs/ROADMAP.md` | 已交付范围、验收状态和后续范围。 |
+| `docs/BACKEND_ARCHITECTURE.md` | 后端运行边界、接口、发布、存储和待定设计。 |
+| `docs/ON_DEMAND_ANALYSIS_DESIGN.md` | 已实施的按需解析、`-f`/`-v` 与 mtime 过期决策。 |
+| `docs/STRUCT_TYPES_DESIGN.md` | 结构化类型成员级视图方案，当前暂缓。 |
 | `handoff.md` | 当前节点、已验收范围、复现命令和下一步。每个验收节点结尾更新。 |
-| `STRUCT_TYPES_DESIGN.md` | 结构化类型成员级视图的调研结论与实现方案，当前暂缓。恢复该节点时以本文为起点。 |
-| `ON_DEMAND_ANALYSIS_DESIGN.md` | 按需解析、`-f`/`-v` 与 mtime 过期检测的设计方案，待实施。实施以本文为准。 |
+| `frontend/README.md` | VS Code 扩展的安装、使用和前端测试说明。 |
 | `backend/` | 后端 Git 子模块，代码、测试和构建配置都在这里。 |
 
-文档使用中文，只写用户确认或已验证的内容，未定事项放入待确认列表，不擅自补全实现细节。
+项目设计、需求和交接文档使用中文。`frontend/README.md` 面向扩展用户和 VS Code 打包工具，保留英文。文档只写用户确认或已验证的内容，未定事项放入待确认列表，不擅自补全实现细节。
 
 ## 2. 角色分工
 
@@ -56,7 +58,7 @@ git add -A && git commit -m '<变更摘要>'
 
 # 2) 主仓库：子模块引用 + 文档
 cd ..
-git add backend handoff.md
+git add backend handoff.md docs AGENTS.md frontend/README.md
 git commit -m 'Record <节点> validation'
 ```
 
