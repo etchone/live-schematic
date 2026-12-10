@@ -78,15 +78,17 @@ PYTHONDONTWRITEBYTECODE=1 ctest --test-dir backend/build/<node> --output-on-fail
 
 ## 6. 构建与依赖
 
-后端服务端需要 C++20 和已安装的 Slang 12.2.0。工作区内已有本地依赖，不装到系统目录：
+后端服务端需要 C++20。默认的 `cmake -S backend -B backend/build` 不需要任何 `-D` 参数：依赖在 configure 时按固定版本下载到 `backend/build/_deps`，之后复用已下载的源码，不再访问网络。固定版本：
 
-- Slang 安装前缀：`backend/build/third-party/slang-install`，固定提交 `1130e4d42f799d2915b3253dfa9ff429f8cd3e14`。
-- SQLite、Pistache、nlohmann-json：`backend/build/deps/usr`。
-- CoralNPU 固定样例：`backend/build/fixtures/coralnpu`，提交 `a53eaab1f191544d3a7e5052b0aeb4722d29aaee`。它是测试输入，不是构建依赖，不出现在 CMake 配置项里；`backend_coralnpu_*` 用例运行时由 `tests/coralnpu_fixture.py` 自动下载，失败则跳过。
+- Slang v12.2（附注 tag 剥离到提交 `1130e4d42f799d2915b3253dfa9ff429f8cd3e14`）。
+- SQLite 3.46.1 amalgamation（URL + SHA256）。
+- Pistache v0.4.26、nlohmann-json 3.12.0（URL + SHA256）。
 
-注意 Slang 的 `SourceLocation` ABI 随 `SLANG_DEBUG` 变化。已安装的 Release 库必须让消费端配置与该库一致，构建配置已处理，不要在消费端手工加 `SLANG_DEBUG`。
+Slang 与本工程在同一构建树里编译，消费端链接 `slang::slang`；`SLANG_DEBUG` 由构建配置统一决定，不要在消费端手工定义。工作区里旧的本地前缀（`backend/build/third-party/slang-install`、`backend/build/deps/usr`）不再是构建前提。
 
-网络下载慢或超时时，可用本地代理 `http://localhost:7890` 重试，优先把依赖留在 `backend/build/` 下。
+CoralNPU 固定样例（提交 `a53eaab1f191544d3a7e5052b0aeb4722d29aaee`）是测试输入，不是构建依赖，不出现在 CMake 配置项里。`ctest` 先运行 `backend_coralnpu_checkout` 这个 fixture setup 步骤，由 `tests/prepare_coralnpu.py` 把它下载到 `backend/build/fixtures/coralnpu`；下载失败时该步骤打印 SKIP 并以 0 退出，依赖它的两个用例各自跳过。
+
+网络下载慢或超时时，先导出代理（`ALL_PROXY`/`https_proxy`，本机可用 `http://localhost:7890`），删除下载失败的对应目录后重新 configure；依赖会留在 `backend/build/_deps`。
 
 ## 7. 代码与测试原则
 

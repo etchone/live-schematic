@@ -23,22 +23,15 @@ Release 严格告警构建通过 18/18 组 CTest，输入检查通过 1/1 组测
 
 ## 验收命令
 
-在工作区根目录执行。工作区内已有 Slang、SQLite、Pistache 和 nlohmann-json。CoralNPU 固定样例是测试输入，不是构建依赖：构建系统不认识它，`backend_coralnpu_*` 两个用例运行时经 `tests/coralnpu_fixture.py` 定位 `backend/build/fixtures/coralnpu`，缺失时静默按固定提交下载（约 30 MB、10 秒内）。下载失败时用例打印 `SKIP` 原因并以 0 退出，构建不受影响；本机需要代理时照常导出 `ALL_PROXY` 或 `https_proxy`。
+在工作区根目录执行。默认构建不需要任何 `-D` 参数，也不需要预先安装或指向 Slang、SQLite、Pistache、nlohmann-json：configure 时按固定版本下载进 `backend/build/_deps`，之后离线复用。
 
 ```bash
-backend_deps="$PWD/backend/build/deps/usr"
-slang_prefix="$PWD/backend/build/third-party/slang-install"
-cmake -S backend -B backend/build/current \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_CXX_STANDARD=20 -DCMAKE_CXX_STANDARD_REQUIRED=ON \
-  '-DCMAKE_CXX_FLAGS=-Wall -Wextra -Wpedantic -Werror' \
-  -DBUILD_TESTING=ON -DBUILD_SERVER=ON \
-  -DCMAKE_INCLUDE_PATH="$backend_deps/include" \
-  -DCMAKE_LIBRARY_PATH="$backend_deps/lib/x86_64-linux-gnu" \
-  -DCMAKE_PREFIX_PATH="$slang_prefix;$backend_deps"
-cmake --build backend/build/current --parallel 4
-PYTHONDONTWRITEBYTECODE=1 ctest --test-dir backend/build/current --output-on-failure
+cmake -S backend -B backend/build
+cmake --build backend/build --parallel 4
+PYTHONDONTWRITEBYTECODE=1 ctest --test-dir backend/build --output-on-failure
 ```
+
+CoralNPU 固定样例是测试输入，不是构建依赖：构建系统不认识它。`ctest` 先运行 `backend_coralnpu_checkout` fixture setup，由 [prepare_coralnpu.py](<backend/tests/prepare_coralnpu.py>) 按固定提交下载到 `backend/build/fixtures/coralnpu`（约 30 MB）；下载失败时该步骤打印 `SKIP` 并以 0 退出，依赖它的两个用例各自跳过。本机需要代理时导出 `ALL_PROXY` 或 `https_proxy` 后重新运行。
 
 重点回归包括 [test_on_demand.py](<backend/tests/test_on_demand.py>)、[test_rescan.py](<backend/tests/test_rescan.py>)、[test_struct_types.py](<backend/tests/test_struct_types.py>)、[test_module_layouts.py](<backend/tests/test_module_layouts.py>) 和前端 [README.md](<frontend/README.md>) 中的 `npm test`。
 
@@ -99,11 +92,14 @@ Pistache HTTP handler 的请求解析上限设置为 16 MiB。该限制按完整
 
 本节点改动已提交。后端子模块修改为 `src/http/server.cpp` 与 `tests/test_module_layouts.py`；主仓库另有自动布局节点的前端和交接记录改动。独立构建目录为 `backend/build/http-limit-verify-20261209`。
 
-## 本次文档整理
-
-本次变更把根目录项目文档移到 `docs/`，根目录保留 `AGENTS.md` 和本文件。迁移后的链接和文档职责已整理，但尚未提交。提交时按 [AGENTS.md](<AGENTS.md>) 的主仓库和后端子模块流程检查工作树。
-
 ## VSIX 重新打包
 
 `frontend/live-schematic-0.1.0.vsix` 按当前源码重新生成（13 个运行时文件，产物与工作树逐字节一致，`src/process.js` 已入包，`test/` 被 `.vscodeignore` 排除）。VSIX 由 `frontend/.gitignore` 的 `*.vsix` 忽略，不入库，需要时用 `test/desktop/node_modules/.bin/vsce` 重新打包。打包时 `README.md` 内指向仓库的相对链接会让 vsce 报错，已改为纯文本路径。人工体验验收仍待做。
 
+## 全新工作区无参数构建（验收进行中）
+
+本节点把依赖获取移入 configure：`FetchContent` 固定 Slang v12.2（附注 tag 剥离到提交 `1130e4d42f799d2915b3253dfa9ff429f8cd3e14`，与旧本地前缀同一提交）、SQLite 3.46.1 amalgamation、Pistache 0.4.26 和 nlohmann-json 3.12.0；URL 依赖带 SHA256 和 `DOWNLOAD_EXTRACT_TIMESTAMP`，Slang 自己的 fmt、boost::regex、tomlplusplus、mimalloc 由它的 `external/CMakeLists.txt` 获取。工程加入 C 语言以编译 sqlite3 amalgamation；`CMAKE_POLICY_VERSION_MINIMUM=3.5` 只为放行 Pistache 内置 rapidjson 的旧版本要求。旧 CMake 中针对单 ABI 安装包修正 `SLANG_DEBUG` 的代码删除，Slang 与本工程现在在同一构建树内编译。
+
+CoralNPU 由测试时的 fixture setup 准备，见「验收命令」一节。CTest 现有 19 项：18 组回归加 `backend_coralnpu_checkout`。
+
+端到端验收尚未完成。此前干净副本里无参数 configure 和构建成功过，但当时测试脚本仍是旧的 fixture 逻辑，之后加入的 fixture 改动和 `DOWNLOAD_EXTRACT_TIMESTAMP` 尚未经过一次完整构建与全量 CTest。下一步用 `git clone` 加 `git submodule update --init` 得到全新工作区，按「验收命令」复跑，把退出码、CTest 汇总和实际用例数补进本节。
