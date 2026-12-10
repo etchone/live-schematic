@@ -66,7 +66,7 @@ git commit -m 'Record <节点> validation'
 
 ## 5. 测试规范
 
-- 默认回归全部离线，不访问网络；真实样例使用固定提交的本地 checkout。
+- 默认回归全部离线，不访问网络；真实样例使用固定提交的本地 checkout。唯一例外是 CoralNPU checkout 缺失时的首次拉取：用例运行时按固定提交下载到 `backend/build/fixtures/`，离线环境下自动降级为 `SKIP` 而非失败。
 - 断言要能失败：避免恒真表达式、避免只断言 `require(result)` 而不比较内容；每个错误场景同时断言状态码、诊断信息和数据库快照不变。
 - 覆盖正常路径、边界输入、解析失败、写入失败回滚、重启与重解析一致性。
 - CTest 命名 `backend_<领域>`；服务类用例使用临时目录和 `--port 0`，退出时可靠清理进程。
@@ -82,7 +82,7 @@ PYTHONDONTWRITEBYTECODE=1 ctest --test-dir backend/build/<node> --output-on-fail
 
 - Slang 安装前缀：`backend/build/third-party/slang-install`，固定提交 `1130e4d42f799d2915b3253dfa9ff429f8cd3e14`。
 - SQLite、Pistache、nlohmann-json：`backend/build/deps/usr`。
-- CoralNPU 固定样例：`backend/build/fixtures/coralnpu`，提交 `a53eaab1f191544d3a7e5052b0aeb4722d29aaee`。
+- CoralNPU 固定样例：`backend/build/fixtures/coralnpu`，提交 `a53eaab1f191544d3a7e5052b0aeb4722d29aaee`。它是测试输入，不是构建依赖，不出现在 CMake 配置项里；`backend_coralnpu_*` 用例运行时由 `tests/coralnpu_fixture.py` 自动下载，失败则跳过。
 
 注意 Slang 的 `SourceLocation` ABI 随 `SLANG_DEBUG` 变化。已安装的 Release 库必须让消费端配置与该库一致，构建配置已处理，不要在消费端手工加 `SLANG_DEBUG`。
 

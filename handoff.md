@@ -23,7 +23,7 @@ Release 严格告警构建通过 18/18 组 CTest，输入检查通过 1/1 组测
 
 ## 验收命令
 
-在工作区根目录执行。工作区内已有 Slang、SQLite、Pistache、nlohmann-json 和 CoralNPU 固定样例。
+在工作区根目录执行。工作区内已有 Slang、SQLite、Pistache 和 nlohmann-json。CoralNPU 固定样例是测试输入，不是构建依赖：构建系统不认识它，`backend_coralnpu_*` 两个用例运行时经 `tests/coralnpu_fixture.py` 定位 `backend/build/fixtures/coralnpu`，缺失时静默按固定提交下载（约 30 MB、10 秒内）。下载失败时用例打印 `SKIP` 原因并以 0 退出，构建不受影响；本机需要代理时照常导出 `ALL_PROXY` 或 `https_proxy`。
 
 ```bash
 backend_deps="$PWD/backend/build/deps/usr"
@@ -33,7 +33,6 @@ cmake -S backend -B backend/build/current \
   -DCMAKE_CXX_STANDARD=20 -DCMAKE_CXX_STANDARD_REQUIRED=ON \
   '-DCMAKE_CXX_FLAGS=-Wall -Wextra -Wpedantic -Werror' \
   -DBUILD_TESTING=ON -DBUILD_SERVER=ON \
-  -DCORALNPU_ROOT="$PWD/backend/build/fixtures/coralnpu" \
   -DCMAKE_INCLUDE_PATH="$backend_deps/include" \
   -DCMAKE_LIBRARY_PATH="$backend_deps/lib/x86_64-linux-gnu" \
   -DCMAKE_PREFIX_PATH="$slang_prefix;$backend_deps"
