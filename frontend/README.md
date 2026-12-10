@@ -28,11 +28,41 @@ backend responses and makes no network calls.
 
 ## Use
 
-1. Set the backend address in your settings (the default is shown):
+1. Choose how the extension finds a backend.
+
+   **Let the extension run it** (recommended). Set the executable once, and a
+   file list and database per workspace:
+
+   ```json
+   {
+     "liveSchematic.backendExecutable": "${workspaceFolder}/backend/build/current/live-schematic-backend",
+     "liveSchematic.filelist": "rtl/project.f",
+     "liveSchematic.database": ".live-schematic/index.db"
+   }
+   ```
+
+   The extension starts the backend on the first preview, on a port it picks
+   itself, and stops it when VS Code shuts down. Relative paths resolve against
+   the first workspace folder. A change to the file list or the database
+   restarts the backend, because it binds both when it starts.
+
+   **Connect to one you run yourself.** Leave `backendExecutable` empty and set
+   the address instead:
 
    ```json
    { "liveSchematic.backendUrl": "http://127.0.0.1:8080" }
    ```
+
+   In that mode the extension starts nothing and only connects. Start the
+   backend yourself:
+
+   ```bash
+   live-schematic-backend -f <filelist>.f <database>.db --port 8080
+   ```
+
+   It prints `Listening on 127.0.0.1:<port>` once it is ready. Paths inside the
+   file list resolve from the backend's working directory, so start it from the
+   directory the list's entries are relative to.
 
    `liveSchematic.requestTimeoutMs` (default `8000`) bounds one request.
 
@@ -136,3 +166,17 @@ npm test
 routing, the page exactly as the webview runs it (real `webview.js` document,
 real scripts, a DOM with the real ids and attributes), and the extension host
 under a fake `vscode` (commands, panels, replay, saves, the source jump).
+
+`test/desktop/` holds the desktop acceptance harness: it drives a real VS Code
+under Xvfb against a real backend, which no unit test can do. Its heavy assets
+are downloaded on demand rather than committed:
+
+```bash
+cd frontend
+node test/desktop/setup.cjs                  # once per machine, idempotent
+node test/desktop/verify-desktop.cjs --label desktop-$(date +%Y%m%d-%H%M)
+node test/desktop/verify-desktop.cjs --hosted --label hosted-$(date +%Y%m%d-%H%M)
+```
+
+See `test/desktop/README.md` for the two modes, the asset table and the offline
+story.

@@ -1,0 +1,7 @@
+# Downloaded and generated desktop-test assets. Rebuild with:
+#   node test/desktop/setup.cjs
+assets/
+
+# Installed here, not in frontend/, so the extension keeps having no runtime
+# dependencies and no build step (see frontend/README.md).
+node_modules/

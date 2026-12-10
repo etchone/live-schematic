@@ -1,0 +1,9 @@
+{
+  "name": "live-schematic-desktop-test",
+  "private": true,
+  "description": "Desktop acceptance harness for the Live Schematic VS Code extension.",
+  "dependencies": {
+    "@vscode/vsce": "^4.1.1",
+    "playwright-core": "^1.65.2"
+  }
+}

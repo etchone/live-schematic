@@ -16,7 +16,6 @@ const PIN_ROW = 18;
 const SYMBOL_GAP = 22;
 const ROW_WIDTH = 128;
 const ROW_HEIGHT = 26;
-const ROW_GAP = 6;
 const STUB = 12;
 
 const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
@@ -67,6 +66,47 @@ const variantKey = (name, parameters) => {
   const entries = Object.entries(parameters ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return `${name}\u0000${entries.map(([key, value]) => `${key}=${value}`).join('\u0000')}`;
 };
+
+// Tarjan's strongly connected components over the data edges. A loop is one
+// component, so a real cycle becomes one layer instead of contradicting every
+// longest-path rule; the edges inside it are the feedback edges.
+//   -> { component: Map node -> index, groups: [[node, ...], ...] }
+function componentsOf(nodes, adjacency) {
+  const index = new Map();
+  const low = new Map();
+  const stack = [];
+  const onStack = new Set();
+  const component = new Map();
+  const groups = [];
+  let next = 0;
+  const visit = (node) => {
+    index.set(node, next);
+    low.set(node, next);
+    ++next;
+    stack.push(node);
+    onStack.add(node);
+    for (const successor of adjacency.get(node) ?? []) {
+      if (!index.has(successor)) {
+        visit(successor);
+        low.set(node, Math.min(low.get(node), low.get(successor)));
+      } else if (onStack.has(successor)) {
+        low.set(node, Math.min(low.get(node), index.get(successor)));
+      }
+    }
+    if (low.get(node) !== index.get(node)) return;
+    const group = [];
+    for (;;) {
+      const member = stack.pop();
+      onStack.delete(member);
+      component.set(member, groups.length);
+      group.push(member);
+      if (member === node) break;
+    }
+    groups.push(group);
+  };
+  for (const node of nodes) if (!index.has(node)) visit(node);
+  return { component, groups };
+}
 
 // buildScene(graph, { targets?, fixed? }) -> scene
 //   targets: module graphs of the instances' targets, each carrying its own
@@ -246,7 +286,8 @@ function buildScene(graph, options = {}) {
   }
   const symbolByKey = new Map(symbols.map((symbol) => [symbol.key, symbol]));
 
-  // Columns: a symbol sits one column right of its deepest driver.
+  // Which symbol drives a net: rows take their domain colour from the block
+  // that drives them.
   const driversOfNet = new Map();
   for (const symbol of symbols) {
     for (const pin of symbol.pins) {
@@ -255,49 +296,10 @@ function buildScene(graph, options = {}) {
       if (pin.direction === 'output') driversOfNet.get(pin.net).push(symbol.key);
     }
   }
-  // A block that both reads and writes one net is its own driver, so its layer
-  // depends on itself: give it no self-edge and keep a cycle from swallowing the
-  // keys it depends on.
-  const edgesOf = (symbol) => {
-    const read = [...symbol.pins, ...symbol.controls].filter((pin) => pin.direction !== 'output').map((pin) => pin.net);
-    const own = new Set(symbol.pins.filter((pin) => pin.direction === 'output').map((pin) => pin.net));
-    return read.filter((net) => !own.has(net));
-  };
   for (const port of ports) {
     if (port.direction === 'input') continue;
     if (!driversOfNet.has(port.net)) driversOfNet.set(port.net, []);
     driversOfNet.get(port.net).push(`port:${port.name}`);
-  }
-  // Keys are placed layer by layer: an input row is layer 0, a symbol one past
-  // its deepest driver. A cycle leaves a symbol at a provisional layer until
-  // every affected key settles.
-  const keys = [...symbols.filter((symbol) => symbol.kind === 'instance'), ...symbols.filter((symbol) => symbol.kind === 'block')].map((symbol) => symbol.key);
-  const layer = new Map();
-  for (const port of ports) if (port.direction === 'input') layer.set(`port:${port.name}`, 0);
-  const pending = new Set(keys);
-  const layerOf = (key) => (layer.has(key) ? layer.get(key) : null);
-  const placeKey = (key) => {
-    let value = layerOf(key) === null ? 1 : layerOf(key);
-    for (const net of edgesOf(symbolByKey.get(key))) for (const driver of driversOfNet.get(net) ?? []) {
-      if (driver.startsWith('port:')) continue;
-      const driverLayer = layerOf(driver);
-      if (driverLayer === null) return false; // driver not placed yet
-      value = Math.max(value, driverLayer + 1);
-    }
-    layer.set(key, value);
-    return true;
-  };
-  while (pending.size) {
-    const placed = [...pending].filter(placeKey);
-    for (const key of placed) pending.delete(key);
-    if (!placed.length) {
-      // Everything left is in a cycle: start from its first key.
-      for (const key of pending) {
-        layer.set(key, 1);
-        pending.delete(key);
-        break;
-      }
-    }
   }
 
   // Rows. An output row is coloured by the domain of the block that drives it.
@@ -316,49 +318,127 @@ function buildScene(graph, options = {}) {
     };
   });
 
-  // Geometry: symbols stack per column, rows stack per edge.
-  const xOf = (column) => MARGIN + column * COLUMN_STEP;
-  const stacks = new Map();
-  for (const symbol of symbols) {
-    if (!stacks.has(layer.get(symbol.key))) stacks.set(layer.get(symbol.key), []);
-    stacks.get(layer.get(symbol.key)).push(symbol);
-  }
-  for (const list of stacks.values()) list.sort((a, b) => (a.kind === b.kind ? byName(a, b) : a.kind === 'instance' ? -1 : 1));
-  const ordered = [...stacks.keys()].sort((a, b) => a - b);
-  let rightmost = MARGIN;
-  let bottom = MARGIN * 2;
-  for (const column of ordered) {
-    let y = MARGIN;
-    for (const symbol of stacks.get(column)) {
-      const inputs = symbol.pins.filter((pin) => pin.direction !== 'output').length + symbol.controls.length;
-      const outputs = symbol.pins.filter((pin) => pin.direction === 'output').length;
-      symbol.width = SYMBOL_WIDTH;
-      // A block with enables keeps one extra row for the badge, so the badge
-      // never sits on a pin or a label.
-      symbol.height = PIN_TOP + Math.max(inputs, outputs, 1) * PIN_ROW + 12 + (symbol.enables.length ? 18 : 0);
-      symbol.anchor = { x: xOf(column), y };
-      symbol.x = fixed[symbol.key] ? fixed[symbol.key].x : symbol.anchor.x;
-      symbol.y = fixed[symbol.key] ? fixed[symbol.key].y : symbol.anchor.y;
-      y += symbol.height + SYMBOL_GAP;
-      rightmost = Math.max(rightmost, symbol.x + SYMBOL_WIDTH);
-      bottom = Math.max(bottom, symbol.y + symbol.height);
+  // The data dependency graph: one node per symbol, one edge per driver ->
+  // consumer pair on a data pin. Clock and reset reach a block as control pins
+  // (`symbol.controls`), never as data pins, so a control use contributes no
+  // edge while a data use of the very same net still does: the filter is the
+  // pin, not the net. Left-hand ports are sources and right-hand ports are
+  // sinks, so no symbol can collide with the port column.
+  const adjacency = new Map(symbols.map((symbol) => [symbol.key, new Set()]));
+  const pairs = [];
+  for (const net of nets) {
+    const drivers = [];
+    const consumers = [];
+    for (const symbol of symbols) {
+      for (const pin of symbol.pins) {
+        if (pin.net !== net.name) continue;
+        (pin.direction === 'output' ? drivers : consumers).push(symbol.key);
+      }
+    }
+    for (const port of ports) {
+      if (port.net !== net.name) continue;
+      (port.direction === 'input' ? drivers : consumers).push(`port:${port.name}`);
+    }
+    for (const driver of drivers) {
+      for (const consumer of consumers) {
+        pairs.push({ net: net.name, driver, consumer });
+        if (adjacency.has(driver) && adjacency.has(consumer)) adjacency.get(driver).add(consumer);
+      }
     }
   }
-  const rightX = Math.max(rightmost, xOf(1)) + MARGIN;
-  let leftY = MARGIN;
-  let rightY = MARGIN;
-  rows.sort((a, b) => (a.direction === b.direction ? byName(a, b) : a.direction === 'input' ? -1 : 1));
+
+  // One layer per strongly connected component, one past its deepest driver.
+  // Components are laid out in dependency order, ties broken by their first
+  // key, so the same graph always gives the same drawing.
+  const { component, groups } = componentsOf([...adjacency.keys()], adjacency);
+  const predecessors = new Map(groups.map((group, index) => [index, new Set()]));
+  const feedbackNets = new Set();
+  for (const pair of pairs) {
+    if (!adjacency.has(pair.driver) || !adjacency.has(pair.consumer)) continue;
+    const from = component.get(pair.driver);
+    const to = component.get(pair.consumer);
+    if (from === to) feedbackNets.add(pair.net);
+    else predecessors.get(to).add(from);
+  }
+  const layerOf = new Map();
+  const firstKey = groups.map((group) => group.slice().sort()[0]);
+  const pending = new Set(groups.map((group, index) => index));
+  while (pending.size) {
+    const ready = [...pending].filter((index) => [...predecessors.get(index)].every((from) => layerOf.has(from)));
+    if (!ready.length) throw new Error('internal error: the component graph is not a DAG');
+    ready.sort((a, b) => (firstKey[a] < firstKey[b] ? -1 : firstKey[a] > firstKey[b] ? 1 : a - b));
+    for (const index of ready) {
+      let layer = 1;
+      for (const from of predecessors.get(index)) layer = Math.max(layer, layerOf.get(from) + 1);
+      layerOf.set(index, layer);
+      pending.delete(index);
+    }
+  }
+  for (const symbol of symbols) symbol.layer = layerOf.get(component.get(symbol.key));
+
+  // ---- placement ------------------------------------------------------
+  // Fixed points are hard constraints: they enter the occupied set first and
+  // automatic nodes flow around them, never the other way round. Every box
+  // takes the first free slot of its column, scanning down from the top, so
+  // two automatic boxes can never overlap and the result is deterministic.
+  const xOf = (column) => MARGIN + column * COLUMN_STEP;
+  const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const pointOf = (key) => {
+    const point = fixed[key];
+    return point && Number.isFinite(point.x) && Number.isFinite(point.y) ? point : null;
+  };
+  const taken = [];
+  for (const symbol of symbols) {
+    symbol.width = SYMBOL_WIDTH;
+    const inputs = symbol.pins.filter((pin) => pin.direction !== 'output').length + symbol.controls.length;
+    const outputs = symbol.pins.filter((pin) => pin.direction === 'output').length;
+    // A block with enables keeps one extra row for the badge, so the badge
+    // never sits on a pin or a label.
+    symbol.height = PIN_TOP + Math.max(inputs, outputs, 1) * PIN_ROW + 12 + (symbol.enables.length ? 18 : 0);
+    const at = pointOf(symbol.key);
+    if (at) taken.push({ key: symbol.key, x: at.x, y: at.y, w: symbol.width, h: symbol.height });
+  }
   for (const row of rows) {
-    row.anchor = { x: row.direction === 'input' ? MARGIN : rightX, y: row.direction === 'input' ? leftY : rightY };
-    row.x = fixed[row.key] ? fixed[row.key].x : row.anchor.x;
-    row.y = fixed[row.key] ? fixed[row.key].y : row.anchor.y;
     row.width2 = ROW_WIDTH;
     row.height = ROW_HEIGHT;
-    bottom = Math.max(bottom, row.y + ROW_HEIGHT);
-    rightmost = Math.max(rightmost, row.x + ROW_WIDTH);
-    if (row.direction === 'input') leftY += ROW_HEIGHT + ROW_GAP;
-    else rightY += ROW_HEIGHT + ROW_GAP;
+    const at = pointOf(row.key);
+    if (at) taken.push({ key: row.key, x: at.x, y: at.y, w: ROW_WIDTH, h: ROW_HEIGHT });
   }
+  const freeSlot = (x, w, h, own) => {
+    let y = MARGIN;
+    for (;;) {
+      const box = { x, y, w, h };
+      const hit = taken.find((other) => other.key !== own && overlaps(box, other));
+      if (!hit) return { x, y };
+      y = hit.y + hit.h + SYMBOL_GAP;
+    }
+  };
+  let rightmost = MARGIN;
+  for (const symbol of symbols) {
+    const x = xOf(symbol.layer);
+    symbol.anchor = freeSlot(x, symbol.width, symbol.height, symbol.key);
+    const at = pointOf(symbol.key);
+    symbol.x = at ? at.x : symbol.anchor.x;
+    symbol.y = at ? at.y : symbol.anchor.y;
+    if (!at) taken.push({ key: symbol.key, x: symbol.x, y: symbol.y, w: symbol.width, h: symbol.height });
+    rightmost = Math.max(rightmost, symbol.x + symbol.width);
+  }
+  const rightX = Math.max(rightmost, xOf(1)) + MARGIN;
+  rows.sort((a, b) => (a.direction === b.direction ? byName(a, b) : a.direction === 'input' ? -1 : 1));
+  for (const row of rows) {
+    const x = row.direction === 'input' ? MARGIN : rightX;
+    row.anchor = freeSlot(x, ROW_WIDTH, ROW_HEIGHT, row.key);
+    const at = pointOf(row.key);
+    row.x = at ? at.x : row.anchor.x;
+    row.y = at ? at.y : row.anchor.y;
+    if (!at) taken.push({ key: row.key, x: row.x, y: row.y, w: ROW_WIDTH, h: ROW_HEIGHT });
+    rightmost = Math.max(rightmost, row.x + ROW_WIDTH);
+  }
+  let bottom = MARGIN * 2;
+  for (const item of taken) bottom = Math.max(bottom, item.y + item.h);
+  // The feedback channel drops below every box, so the canvas keeps room for
+  // it: the same channel `routes` derives from the drawn boxes.
+  if (feedbackNets.size) bottom += MARGIN;
 
   // Pins: data pins in declaration order on the left, then control pins; the
   // outputs on the right. A point is relative to the symbol so a moved symbol
@@ -382,10 +462,12 @@ function buildScene(graph, options = {}) {
   }
   for (const row of rows) row.point = { x: row.direction === 'input' ? row.x + ROW_WIDTH : row.x, y: row.y + ROW_HEIGHT / 2 };
 
-  // Wires: one per net that reaches a drawn pin or row.
+  // Wires: one per net that reaches a drawn pin or row. A net with a dependency
+  // inside one component carries a real loop, so it is marked `feedback` and
+  // routed in the channel below every box.
   const wires = [];
   for (const net of nets) {
-    const wire = { net: net.name, width: net.width, dataType: net.dataType, bus: net.bus, drivers: [], consumers: [] };
+    const wire = { net: net.name, width: net.width, dataType: net.dataType, bus: net.bus, feedback: feedbackNets.has(net.name), drivers: [], consumers: [] };
     for (const symbol of symbols) {
       for (const pin of [...symbol.inPins, ...symbol.controls, ...symbol.outPins]) {
         if (pin.net !== net.name) continue;
@@ -411,7 +493,60 @@ function buildScene(graph, options = {}) {
   };
 }
 
-// routes(scene) -> [{ net, width, dataType, bus, direction, weight, segments }]
+// Does an axis-aligned segment pass through a box's interior? Edges are open,
+// so a wire along a box's border (a pin's own row) is not a crossing, and a
+// route that only touches a corner is not an obstacle.
+function crossesBox(from, to, box) {
+  const left = box.x;
+  const right = box.x + box.width;
+  const top = box.y;
+  const bottom = box.y + box.height;
+  if (from.y === to.y) return from.y > top && from.y < bottom && Math.max(from.x, to.x) > left && Math.min(from.x, to.x) < right;
+  if (from.x === to.x) return from.x > left && from.x < right && Math.max(from.y, to.y) > top && Math.min(from.y, to.y) < bottom;
+  return false;
+}
+
+// Two parallel wires closer than this share the same visible line: a 1.4 px
+// stroke drawn 1 px away still reads as one wire, so a lane is only accepted
+// when it keeps this distance from every other lane it runs beside.
+const LANE = 8;
+// The bottom channel stacks one level per net, so two backward wires never
+// share a horizontal run.
+const CHANNEL_STEP = 8;
+const MAX_LANES = 64;
+
+// The point a pin is drawn at *now*, recomputed from the box it belongs to. A
+// drag changes symbol.x/y (or row.x/y) and the wire must follow on the next
+// route pass, so nothing here reads the `point` a scene was built with.
+function pinPointOf(symbol, pin) {
+  return { x: symbol.x + pin.dx, y: symbol.y + pin.dy };
+}
+
+// Rewrite every wire's driver and consumer points from the boxes as they are,
+// in the scene's own order (symbols, then rows), which is the order the page
+// and the tests compare against. This is what makes a dragged wire and its
+// arrowheads follow the pin: the page only has to move the box and call routes.
+function refreshWireEnds(scene) {
+  const wires = new Map(scene.wires.map((wire) => [wire.net, wire]));
+  for (const wire of scene.wires) {
+    wire.drivers.length = 0;
+    wire.consumers.length = 0;
+  }
+  for (const symbol of scene.symbols ?? []) {
+    for (const pin of [...symbol.inPins, ...symbol.controls, ...symbol.outPins]) {
+      const wire = pin.net === null ? null : wires.get(pin.net);
+      if (!wire) continue;
+      (pin.direction === 'output' ? wire.drivers : wire.consumers).push(pinPointOf(symbol, pin));
+    }
+  }
+  for (const row of scene.rows ?? []) {
+    const wire = wires.get(row.net);
+    if (!wire) continue;
+    (row.direction === 'input' ? wire.drivers : wire.consumers).push({ x: row.direction === 'input' ? row.x + ROW_WIDTH : row.x, y: row.y + ROW_HEIGHT / 2 });
+  }
+}
+
+// routes(scene) -> [{ net, width, dataType, bus, direction, weight, feedback, segments }]
 //
 // A net leaves every driver's output edge to the right and enters every
 // consumer's input edge from the left, so a route does not depend on the
@@ -420,48 +555,329 @@ function buildScene(graph, options = {}) {
 // (consumers but nothing in this graph drives it) or `dangling` (a driver
 // without consumers in this graph). `weight` is `single`, `fanout` (one driver,
 // several consumers) or `multi` (several drivers) and decides the stroke width
-// and colour the page draws.
+// and colour the page draws. `feedback` marks a wire that closes a loop: it
+// leaves the trunk and drops into the channel below every symbol instead.
+//
+// Two rules make the drawing readable, and both are checked before a route is
+// accepted:
+//
+//   * no segment cuts through a symbol that is not one of its ends;
+//   * two different nets never run along the same line. They may cross, and
+//     the branches of one net may share their own trunk, but a positive-length
+//     collinear run means one wire is hidden under another.
+//
+// Every net gets its own lane: the trunk sits in one of the gaps between the
+// columns, and when that lane is taken the next net shifts by LANE pixels, so
+// parallel wires stay visibly apart. A net that cannot reach a trunk between
+// its ends (a symbol sits in the way, the ends are stacked) drops into the
+// bottom channel at a level of its own. Everything is ordered by net name, so
+// the same graph always draws the same picture whatever order it arrived in.
+//
+// This function has one side effect: it widens `scene` so the drawing extent
+// matches what is drawn now (see fitToRoutes). It also refreshes every wire's
+// driver and consumer points from the symbols, so a dragged box moves its wire
+// ends and arrowheads. Everything else is derived from the boxes and wires it
+// is given, so repeated calls are idempotent.
 function routes(scene) {
-  return scene.wires.map((wire) => {
-    const direction = wire.drivers.length === 0 ? 'undriven' : wire.drivers.length > 1 ? 'multi' : wire.consumers.length === 0 ? 'dangling' : 'flow';
-    const segments = [];
-    const edge = (from, to) => {
-      if (from.x !== to.x || from.y !== to.y) segments.push([from, to]);
-    };
-    const leaves = wire.drivers.map((point) => ({ x: point.x + STUB, y: point.y }));
-    const enters = wire.consumers.map((point) => ({ x: point.x - STUB, y: point.y }));
-    for (const point of wire.drivers) edge(point, { x: point.x + STUB, y: point.y });
-    for (const point of wire.consumers) edge({ x: point.x - STUB, y: point.y }, point);
-    const right = leaves.length ? Math.max(...leaves.map((point) => point.x)) : null;
-    const left = enters.length ? Math.min(...enters.map((point) => point.x)) : null;
-    if (right !== null && left !== null && left > right) {
-      // The ordinary case: drivers on the left, one vertical trunk between the
-      // two banks, consumers on the right.
-      const bus = Math.round((right + left) / 2);
-      const trunk = leaves[0].y;
-      edge({ x: right, y: trunk }, { x: bus, y: trunk });
-      edge({ x: bus, y: enters[0].y }, { x: left, y: enters[0].y });
-      const ys = [...leaves, ...enters].map((point) => point.y);
-      const top = Math.min(trunk, ...ys);
-      const bottom = Math.max(trunk, ...ys);
-      if (top !== bottom) edge({ x: bus, y: top }, { x: bus, y: bottom });
-      for (const point of leaves) if (point.y !== trunk) edge({ x: bus, y: point.y }, point);
-      for (const point of enters) if (point.y !== enters[0].y) edge({ x: bus, y: point.y }, point);
-    } else if (right !== null && left !== null) {
-      // A driver at or right of its consumer: a self loop (one block reading
-      // and writing a net) or a cycle. Drop below every end and come back, so
-      // the route never overlaps a symbol.
-      const below = Math.max(...[...wire.drivers, ...wire.consumers].map((point) => point.y)) + STUB * 2;
-      const xs = [...leaves, ...enters].map((point) => point.x);
-      for (const point of leaves) edge({ x: point.x, y: point.y }, { x: point.x, y: below });
-      for (const point of enters) edge({ x: point.x, y: below }, { x: point.x, y: point.y });
-      if (Math.min(...xs) !== Math.max(...xs)) edge({ x: Math.min(...xs), y: below }, { x: Math.max(...xs), y: below });
+  const symbols = scene.symbols ?? [];
+  const rows = scene.rows ?? [];
+  refreshWireEnds(scene);
+
+  // ---- occupancy ------------------------------------------------------
+  // The router places one net at a time and remembers what is already drawn, so
+  // a later net shifts aside instead of drawing over an earlier one. Claims are
+  // bucketed by their fixed coordinate and, inside a bucket, kept as a sorted
+  // interval list: a run only looks at the buckets it overlaps, which is what
+  // keeps a crowded drawing linear instead of quadratic.
+  const BUCKET = 16;
+  const horizontal = new Map();
+  const vertical = new Map();
+  // A port row is an obstacle like a symbol: a trunk that cut through one would
+  // be drawn over a label. Its own end is safe, because the edge is open and a
+  // stub leaves the box outward.
+  const boxes = [
+    ...symbols.map((symbol) => ({ x: symbol.x, y: symbol.y, width: symbol.width, height: symbol.height })),
+    ...rows.map((row) => ({ x: row.x, y: row.y, width: row.width2, height: row.height })),
+  ];
+  const bucketOf = (value) => Math.round(value / BUCKET);
+  // Boxes are banded the same way: a box only meets a horizontal run whose y
+  // falls inside its own vertical band, and a vertical run whose x falls inside
+  // its horizontal band. So a crossing test visits the boxes of one bucket, not
+  // every box of the drawing. A box straddling a bucket edge is in both.
+  const bandOf = (lo, hi) => {
+    const first = bucketOf(lo);
+    const last = bucketOf(hi);
+    return Array.from({ length: last - first + 1 }, (_, index) => first + index);
+  };
+  const byRow = new Map();
+  const byColumn = new Map();
+  for (const box of boxes) {
+    for (const key of bandOf(box.y, box.y + box.height)) {
+      if (!byRow.has(key)) byRow.set(key, []);
+      byRow.get(key).push(box);
     }
+    for (const key of bandOf(box.x, box.x + box.width)) {
+      if (!byColumn.has(key)) byColumn.set(key, []);
+      byColumn.get(key).push(box);
+    }
+  }
+  // Pins are obstacles too: a run that passed through another net's pin would
+  // read as a connection. Indexed by the exact coordinate of the line they sit
+  // on, so a lookup is one map read and never a false positive from bucketing.
+  const pinsX = new Map();
+  const pinsY = new Map();
+  const indexPin = (point, net) => {
+    if (!pinsX.has(point.x)) pinsX.set(point.x, []);
+    pinsX.get(point.x).push({ at: point.y, net });
+    if (!pinsY.has(point.y)) pinsY.set(point.y, []);
+    pinsY.get(point.y).push({ at: point.x, net });
+  };
+  for (const symbol of symbols) {
+    for (const pin of [...symbol.inPins, ...symbol.controls, ...symbol.outPins]) {
+      if (pin.net !== null) indexPin({ x: symbol.x + pin.dx, y: symbol.y + pin.dy }, pin.net);
+    }
+  }
+  for (const row of rows) indexPin({ x: row.direction === 'input' ? row.x + ROW_WIDTH : row.x, y: row.y + ROW_HEIGHT / 2 }, row.net);
+
+  const clear = (segment) => {
+    const horizontalRun = segment[0].y === segment[1].y;
+    const band = horizontalRun ? byRow.get(bucketOf(segment[0].y)) : byColumn.get(bucketOf(segment[0].x));
+    return !band || !band.some((box) => crossesBox(segment[0], segment[1], box));
+  };
+  const throughPin = (from, to, net) => {
+    const horizontalRun = from.y === to.y;
+    const along = (horizontalRun ? pinsY : pinsX).get(horizontalRun ? from.y : from.x);
+    if (!along) return false;
+    const lo = horizontalRun ? Math.min(from.x, to.x) : Math.min(from.y, to.y);
+    const hi = horizontalRun ? Math.max(from.x, to.x) : Math.max(from.y, to.y);
+    return along.some((pin) => pin.net !== net && pin.at > lo && pin.at < hi);
+  };
+  const claim = (segments) => {
+    for (const [from, to] of segments) {
+      const horizontalRun = from.y === to.y;
+      if (!horizontalRun && from.x !== to.x) continue;
+      const at = horizontalRun ? from.y : from.x;
+      const lo = horizontalRun ? Math.min(from.x, to.x) : Math.min(from.y, to.y);
+      const hi = horizontalRun ? Math.max(from.x, to.x) : Math.max(from.y, to.y);
+      if (lo === hi) continue;
+      const table = horizontalRun ? horizontal : vertical;
+      const key = bucketOf(at);
+      if (!table.has(key)) table.set(key, []);
+      table.get(key).push({ at, lo, hi });
+    }
+  };
+  // Is this run beside a claimed run of another net? Same line, or closer than
+  // `gap`, counts when the two overlap; a claim further away does not. Only the
+  // buckets the run can reach are visited.
+  const clashes = (horizontalRun, at, lo, hi, gap) => {
+    const table = horizontalRun ? horizontal : vertical;
+    const first = bucketOf(at - gap);
+    const last = bucketOf(at + gap);
+    for (let key = first; key <= last; key += 1) {
+      const bucket = table.get(key);
+      if (!bucket) continue;
+      for (const lane of bucket) {
+        if (Math.abs(lane.at - at) < gap && Math.min(hi, lane.hi) - Math.max(lo, lane.lo) > 0) return true;
+      }
+    }
+    return false;
+  };
+  const fits = (segments, gap, net) => segments.every(([from, to]) => {
+    if (!clear([from, to]) || throughPin(from, to, net)) return false;
+    if (from.y === to.y) return !clashes(true, from.y, Math.min(from.x, to.x), Math.max(from.x, to.x), gap);
+    return !clashes(false, from.x, Math.min(from.y, to.y), Math.max(from.y, to.y), gap);
+  });
+
+  const floor = Math.max(MARGIN, ...symbols.map((symbol) => symbol.y + symbol.height), ...rows.map((row) => row.y + row.height));
+  const channelY = (level) => floor + MARGIN + level * CHANNEL_STEP;
+
+  const edge = (segments, from, to) => {
+    if (from.x === to.x && from.y === to.y) return;
+    segments.push([from, to]);
+  };
+
+  // A trunk is only ever drawn between the two banks: strictly right of every
+  // driver and strictly left of every consumer. That keeps every arm pointing
+  // out of a driver and into a consumer, which is what the arrowhead assumes:
+  // a head sits at the end of a horizontal approach from the left.
+  const span = (wire) => ({
+    after: Math.max(...wire.drivers.map((point) => point.x)),
+    before: Math.min(...wire.consumers.map((point) => point.x)),
+  });
+
+  // One lane outward at a time: the middle of the span first, since that is
+  // where the router has always put the trunk, then alternating left and right.
+  // A taken lane shifts the next net by LANE pixels instead of drawing over it.
+  const trunkCandidates = (wire) => {
+    const { after, before } = span(wire);
+    if (!(before - after > STUB)) return [];
+    const mid = Math.round((after + before) / 2);
+    const list = [mid];
+    for (let step = 1; step <= MAX_LANES; step += 1) list.push(mid - step * LANE, mid + step * LANE);
+    return [...new Set(list)].filter((x) => x > after && x < before);
+  };
+
+  const trunkAt = (wire, x) => {
+    const segments = [];
+    for (const point of wire.drivers) edge(segments, point, { x, y: point.y });
+    for (const point of wire.consumers) edge(segments, { x, y: point.y }, point);
+    const ys = [...wire.drivers, ...wire.consumers].map((point) => point.y);
+    const top = Math.min(...ys);
+    const bottom = Math.max(...ys);
+    if (top !== bottom) edge(segments, { x, y: top }, { x, y: bottom });
+    return segments;
+  };
+
+  // The channel is the fallback for a net that cannot keep a trunk between its
+  // ends (a symbol in the way, or ends stacked on one column). Each end needs a
+  // drop column outside its own box; the columns are joined below every box.
+  //
+  // This is the only unbounded search in the router, so it is bounded twice,
+  // and both bounds rest on one fact: the channel only ever moves *down*, below
+  // every box, so a drop column that is clear of boxes at the first level is
+  // clear at every level below it. Columns are therefore chosen, and checked
+  // against boxes and pins, once; only the two clash tests that really depend
+  // on the level stay inside the loop.
+  const channelRun = (wire, gap) => {
+    const ends = [
+      ...wire.drivers.map((point) => ({ point, outward: 1, driver: true })),
+      ...wire.consumers.map((point) => ({ point, outward: -1, driver: false })),
+    ];
+    const offsets = [STUB];
+    for (let step = 1; step <= MAX_LANES; step += 1) offsets.push(step * LANE);
+    // Every column an end could drop on, nearest first, with the level-free
+    // checks already done: its own arm, its own drop down to the first channel
+    // level, and the arm's clash with an existing run. An end with no column at
+    // all makes the whole fallback impossible, whatever the level.
+    const choices = ends.map((end) => {
+      const list = [];
+      for (const offset of offsets) {
+        const x = end.point.x + end.outward * offset;
+        const arm = [end.point, { x, y: end.point.y }];
+        if (!clear(arm) || throughPin(arm[0], arm[1], wire.net)) continue;
+        if (clashes(true, end.point.y, Math.min(x, end.point.x), Math.max(x, end.point.x), gap)) continue;
+        const drop = [{ x, y: end.point.y }, { x, y: channelY(0) }];
+        if (!clear(drop) || throughPin(drop[0], drop[1], wire.net)) continue;
+        list.push(x);
+      }
+      return list;
+    });
+    if (choices.some((list) => list.length === 0)) return null;
+    for (let level = 0; level < MAX_LANES; level += 1) {
+      const y = channelY(level);
+      const picks = [];
+      let lanesLeft = true;
+      for (let index = 0; index < ends.length && lanesLeft; index += 1) {
+        const end = ends[index];
+        let lane = null;
+        for (const x of choices[index]) {
+          // A drop only ever grows downwards, so a column that already clashes
+          // on the way stays a clash at every deeper level. A level that has no
+          // column for one end therefore has none for any end below it.
+          if (clashes(false, x, end.point.y, y, gap)) continue;
+          lane = x;
+          break;
+        }
+        if (lane === null) lanesLeft = false;
+        else picks.push({ end, lane });
+      }
+      // No column for an end here: no deeper level can create one.
+      if (!lanesLeft) return null;
+      const xs = picks.map((pick) => pick.lane);
+      const lo = Math.min(...xs);
+      const hi = Math.max(...xs);
+      // The joining run is at this level's own y, so it can be free here and
+      // taken deeper: keep trying levels instead of failing the whole net.
+      if (lo !== hi && (!clear([{ x: lo, y }, { x: hi, y }]) || throughPin({ x: lo, y }, { x: hi, y }, wire.net) || clashes(true, y, lo, hi, gap))) continue;
+      const segments = [];
+      for (const { end, lane } of picks) {
+        if (end.driver) {
+          edge(segments, end.point, { x: lane, y: end.point.y });
+          edge(segments, { x: lane, y: end.point.y }, { x: lane, y });
+        } else {
+          edge(segments, { x: lane, y }, { x: lane, y: end.point.y });
+          edge(segments, { x: lane, y: end.point.y }, end.point);
+        }
+      }
+      edge(segments, { x: lo, y }, { x: hi, y });
+      return segments;
+    }
+    return null;
+  };
+
+  // Deterministic routing order: feedback last, then the nets with fewer ends,
+  // then by name. The order decides which net keeps the middle lane, and it
+  // never depends on the order the backend listed the nets in.
+  const order = [...scene.wires].sort((a, b) => {
+    if (Boolean(a.feedback) !== Boolean(b.feedback)) return a.feedback ? 1 : -1;
+    const ends = (wire) => wire.drivers.length + wire.consumers.length;
+    return ends(a) - ends(b) || (a.net < b.net ? -1 : a.net > b.net ? 1 : 0);
+  });
+
+  const routed = new Map();
+  for (const wire of order) {
+    const direction = wire.drivers.length === 0 ? 'undriven' : wire.drivers.length > 1 ? 'multi' : wire.consumers.length === 0 ? 'dangling' : 'flow';
     // A driver that feeds several consumers is thicker, so the eye follows the
     // fan-out even on a one-bit net.
     const weight = direction === 'multi' ? 'multi' : wire.drivers.length === 1 && wire.consumers.length > 1 ? 'fanout' : 'single';
-    return { net: wire.net, width: wire.width, dataType: wire.dataType, bus: wire.bus, direction, weight, segments };
-  });
+    const ends = wire.drivers.length + wire.consumers.length;
+    let segments = null;
+    if (ends === 0) segments = [];
+    else if (wire.drivers.length === 0 || wire.consumers.length === 0) {
+      // One end only: a stub out of the pin, drawn dashed or plain by weight.
+      segments = [];
+      for (const point of wire.drivers) edge(segments, point, { x: point.x + STUB, y: point.y });
+      for (const point of wire.consumers) edge(segments, { x: point.x - STUB, y: point.y }, point);
+    } else if (!wire.feedback) {
+      for (const x of trunkCandidates(wire)) {
+        const candidate = trunkAt(wire, x);
+        if (fits(candidate, LANE, wire.net)) {
+          segments = candidate;
+          break;
+        }
+      }
+    }
+    // No clear trunk, or a wire that closes a loop: drop into the channel. The
+    // first pass keeps the full lane spacing, the second accepts any gap rather
+    // than draw two wires on one line, and the last one is a best effort that
+    // still explains itself (the drawing shows why).
+    if (!segments) segments = channelRun(wire, LANE) ?? channelRun(wire, 1) ?? channelRun(wire, 0);
+    if (!segments) {
+      const { after, before } = span(wire);
+      segments = trunkAt(wire, Math.round((after + before) / 2));
+    }
+    claim(segments);
+    routed.set(wire, { net: wire.net, width: wire.width, dataType: wire.dataType, bus: wire.bus, direction, weight, feedback: Boolean(wire.feedback), segments });
+  }
+  return fitToRoutes(scene, scene.wires.map((wire) => routed.get(wire)));
+}
+
+// A dragged box enlarges the drawing, but only `routes` sees the moved pins:
+// the channel drops below whatever the boxes are now. Growing the scene here
+// keeps the viewBox equal to what is drawn, so neither a wire nor an unconnected
+// box is ever clipped, without the page having to recompute geometry of its
+// own. It is a mutation of the scene, not a pure function: every call only ever
+// grows the extent.
+function fitToRoutes(scene, routed) {
+  let right = 0;
+  let bottom = 0;
+  for (const symbol of scene.symbols ?? []) {
+    right = Math.max(right, symbol.x + symbol.width);
+    bottom = Math.max(bottom, symbol.y + symbol.height);
+  }
+  for (const row of scene.rows ?? []) {
+    right = Math.max(right, row.x + ROW_WIDTH);
+    bottom = Math.max(bottom, row.y + ROW_HEIGHT);
+  }
+  for (const entry of routed) {
+    for (const [from, to] of entry.segments) {
+      right = Math.max(right, from.x, to.x);
+      bottom = Math.max(bottom, from.y, to.y);
+    }
+  }
+  scene.width = Math.max(scene.width, right + MARGIN);
+  scene.height = Math.max(scene.height, bottom + MARGIN);
+  return routed;
 }
 
 // The page gets one global; the extension host (src/preview.js) requires the

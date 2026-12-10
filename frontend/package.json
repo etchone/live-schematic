@@ -53,13 +53,31 @@
         "liveSchematic.backendUrl": {
           "type": "string",
           "default": "http://127.0.0.1:8080",
-          "description": "Base URL of the Live Schematic backend. The extension host makes every request; the preview page has no network access of its own."
+          "description": "Base URL of the Live Schematic backend. The extension host makes every request; the preview page has no network access of its own. Ignored when liveSchematic.backendExecutable is set."
         },
         "liveSchematic.requestTimeoutMs": {
           "type": "integer",
           "default": 8000,
           "minimum": 500,
           "description": "Timeout of one backend request, in milliseconds."
+        },
+        "liveSchematic.backendExecutable": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Path of the live-schematic-backend executable. When set, the extension starts it on first use and stops it when the extension shuts down, on an ephemeral port. When empty, the extension uses liveSchematic.backendUrl and starts nothing."
+        },
+        "liveSchematic.filelist": {
+          "type": "string",
+          "default": "",
+          "scope": "window",
+          "description": "Path of this workspace's v list file (-f). Required when liveSchematic.backendExecutable is set; relative paths in it resolve from the file's own directory. Changing it restarts the backend."
+        },
+        "liveSchematic.database": {
+          "type": "string",
+          "default": "",
+          "scope": "window",
+          "description": "Path of this workspace's SQLite database. Required when liveSchematic.backendExecutable is set; the file is created if it does not exist. Changing it restarts the backend."
         }
       }
     }

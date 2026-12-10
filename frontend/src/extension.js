@@ -8,10 +8,13 @@
 //     preview, fed by PreviewModel and torn down when closed.
 //
 // Everything network-facing is in backend.js, everything decidable without
-// `vscode` in preview.js, layout.js and scene.js: this file is the thin shell.
+// `vscode` in preview.js, layout.js and scene.js, and the hosted backend process
+// in process.js: this file is the thin shell.
 
+const path = require('node:path');
 const vscode = require('vscode');
 const { createClient } = require('./backend');
+const { createHost } = require('./process');
 const { bounds, variantLabel } = require('./request');
 const { PreviewModel } = require('./preview');
 const { documentFor, nonce } = require('./webview');
@@ -30,14 +33,39 @@ let current = null;
 // Set by activate: the extension's own subscriptions, so a panel's listeners are
 // released with the extension as well as with the panel.
 let subscriptions = [];
+// The backend this window hosts, when liveSchematic.backendExecutable is set.
+// One per window, so two workspaces never share a process, a file list or a
+// database.
+let host = null;
+
+// A configured path as the backend expects it: absolute, or resolved against
+// the first workspace folder so a setting such as `rtl/project.f` means the
+// same thing whatever directory VS Code was started from.
+function absolutePath(value) {
+  const text = String(value ?? '');
+  if (!text || path.isAbsolute(text)) return text;
+  const folder = vscode.workspace.workspaceFolders?.[0];
+  return folder ? path.join(folder.uri.fsPath, text) : text;
+}
 
 function configuration() {
   const config = vscode.workspace.getConfiguration('liveSchematic');
-  return { baseUrl: config.get('backendUrl', 'http://127.0.0.1:8080'), timeoutMs: config.get('requestTimeoutMs', 8000) };
+  return {
+    baseUrl: config.get('backendUrl', 'http://127.0.0.1:8080'),
+    timeoutMs: config.get('requestTimeoutMs', 8000),
+    executable: absolutePath(config.get('backendExecutable', '')),
+    filelist: absolutePath(config.get('filelist', '')),
+    database: absolutePath(config.get('database', '')),
+  };
 }
 
-function client() {
-  return createClient(configuration());
+// A client for the backend the settings select: the hosted process, started if
+// it is not running, or liveSchematic.backendUrl. Starting can fail, and the
+// caller shows that message.
+async function client() {
+  const settings = configuration();
+  const baseUrl = await host.url(settings);
+  return createClient({ baseUrl, timeoutMs: settings.timeoutMs });
 }
 
 function panelKey({ module, parameters }) {
@@ -104,7 +132,16 @@ async function openPreview(input) {
   const existing = panels.get(key);
   if (existing) {
     existing.panel.reveal(undefined, true);
-    return existing.model.reload();
+    return reload(existing.model);
+  }
+  // The hosted backend is started before the panel exists, so a process that
+  // cannot start leaves the user with an error instead of an empty panel.
+  let startClient;
+  try {
+    startClient = await client();
+  } catch (error) {
+    vscode.window.showErrorMessage(error.message);
+    return undefined;
   }
   const panel = vscode.window.createWebviewPanel(VIEW_TYPE, `Live Schematic: ${variantLabel(request)}`, vscode.ViewColumn.Beside, {
     enableScripts: true,
@@ -115,7 +152,7 @@ async function openPreview(input) {
   panel.webview.options = document.options;
   panel.webview.html = document.html;
   const model = new PreviewModel({
-    client: client(),
+    client: startClient,
     onUpdate: (message) => {
       if (panel.visible) panel.webview.postMessage(message).then(undefined, () => {});
       if (message.type === 'error') vscode.window.showErrorMessage(message.message);
@@ -147,7 +184,7 @@ function handleMessage(model, message) {
       model.replay();
       break;
     case 'refresh':
-      model.reload();
+      reload(model);
       break;
     case 'move':
       if (typeof message.key !== 'string' || !Number.isFinite(message.x) || !Number.isFinite(message.y)) return;
@@ -167,9 +204,10 @@ async function revealSource(model, message) {
   if (!request) return;
   const module = typeof message?.module === 'string' ? message.module : request.module;
   try {
+    const backend = await client();
     let range;
-    if (message?.kind === 'instance' && typeof message.name === 'string') range = await client().getInstanceSource(module, message.name);
-    else range = await client().getSource(module);
+    if (message?.kind === 'instance' && typeof message.name === 'string') range = await backend.getInstanceSource(module, message.name);
+    else range = await backend.getSource(module);
     if (!range || typeof range.file !== 'string') {
       vscode.window.showWarningMessage(`The backend has no source range for ${module}.`);
       return;
@@ -201,7 +239,8 @@ async function goToSource() {
   const [module, instance] = String(name).trim().split('/');
   if (!module) return;
   try {
-    const range = instance ? await client().getInstanceSource(module, instance) : await client().getSource(module);
+    const backend = await client();
+    const range = instance ? await backend.getInstanceSource(module, instance) : await backend.getSource(module);
     if (!range) return vscode.window.showWarningMessage(`The backend has no source range for ${name.trim()}.`);
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(range.file));
     const position = new vscode.Position(Math.max(0, (range.start_line ?? 1) - 1), 0);
@@ -219,31 +258,45 @@ function setActive(key) {
 function refreshActive() {
   const entry = panels.get(current) ?? [...panels.values()][0];
   if (!entry) return vscode.window.showInformationMessage('No Live Schematic preview is open. Run "Live Schematic: Open Module Preview".');
-  return entry.model.reload();
+  return reload(entry.model);
+}
+
+// Points a preview at the backend the current settings select — starting,
+// replacing or reusing the hosted process — and loads again. A backend that
+// cannot be started leaves the panel with its last render and an error.
+async function reload(model) {
+  try {
+    model.client = await client();
+  } catch (error) {
+    vscode.window.showErrorMessage(error.message);
+    return undefined;
+  }
+  return model.reload();
 }
 
 function extensionRoot() {
   return __dirname.replace(/[\\/]src$/, '');
 }
 
-function activate(context) {
+function activate(context, dependencies = {}) {
   subscriptions = context.subscriptions;
+  host = createHost({ ...dependencies, report: (text) => vscode.window.showErrorMessage(text) });
   context.subscriptions.push(
     vscode.commands.registerCommand('liveSchematic.openPreview', (input) => openPreview(input)),
     vscode.commands.registerCommand('liveSchematic.refresh', () => refreshActive()),
     vscode.commands.registerCommand('liveSchematic.goToSource', () => goToSource()),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (!event.affectsConfiguration('liveSchematic')) return;
-      for (const entry of panels.values()) {
-        entry.model.client = client();
-        entry.model.reload();
-      }
+      // A file list or database change replaces the process: the backend binds
+      // both when it starts, so it is restarted and the open previews reload.
+      for (const entry of panels.values()) reload(entry.model);
     }),
   );
 }
 
 function deactivate() {
   for (const entry of panels.values()) entry.panel.dispose();
+  host?.stop();
 }
 
 module.exports = { activate, deactivate, moduleOfActiveEditor, parseRequest, panelKey };
