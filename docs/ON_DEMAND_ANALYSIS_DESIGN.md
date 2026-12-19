@@ -14,7 +14,7 @@
 
 ## 2. v list 处理
 
-启动先递归展开 v list 内部的 `-f`。相对路径以进程启动目录为基准，检测循环并报告所在清单和行号。`+incdir+`、`+define+` 和文件列表保留原始顺序，形成本次解析环境的配置原文。
+启动先递归展开 v list 内部的 `-f`。相对路径以进程启动目录为基准，检测循环并报告所在清单和行号。`+incdir+` 与 `-I path`/`-Ipath`、`+define+` 与 `-D NAME[=value]`/`-DNAME[=value]` 分别归一到同一配置；目录、宏和文件列表保留原始顺序。
 
 `-v` 文件仍作为普通源文件交给 Slang 使用。它不参与启动声明扫描，也不进入未触达模块的数据库快照。文件被解析闭包触达后，其中的模块声明才写入 `module_declarations`。
 
@@ -33,11 +33,13 @@
 
 `POST /api/rescan` 重读已载入清单中的普通源码，重建声明索引并删除已确认失去普通声明的模块及级联分析数据。它不执行 elaboration，不清理布局文档。文件不可读返回 `422`，写入失败返回 `500` 并回滚。
 
+`POST /api/reload` 重读根及嵌套清单。有效配置未变化时返回 `changed:false` 且不访问数据库；变化时以候选快照和单个 SQLite 事务更新清单配置、普通声明索引、已接纳的 `-v` 声明及依赖过期状态，再切换内存状态。失去清单声明证据的模块分析数据被级联删除，布局保留；未接纳的 `-v` 文件仍不会进入声明索引。请求不 elaborate，之后的 graph 查询按需分析。
+
 ## 4. 过期配置
 
 每个已发布变体在 `module_inputs` 中记录依赖文件和当时的 mtime。请求时任意记录不匹配或文件不存在都会触发该变体的重解析。
 
-`analysis_config` 保存 `+incdir+`、`+define+`、普通源码和 `-v` 文件列表的原始序列化文本。配置变化会清空 `module_inputs`，模块行保留，由后续请求分别重算。
+`analysis_config` 保存归一后的 include 目录、宏定义、普通源码和 `-v` 文件列表。配置变化会清空 `module_inputs`，模块行保留，由后续请求分别重算；`+incdir+`/`-I` 和 `+define+`/`-D` 的等效写法产生相同配置。
 
 这一策略明确接受内容变化但 mtime 恢复时无法检测的取舍。验证覆盖了 mtime 变化、依赖文件变化、依赖文件删除、配置变化和 stale 非默认变体不返回旧图。
 
@@ -45,11 +47,15 @@
 
 - [test_on_demand.py](<../backend/tests/test_on_demand.py>) 覆盖启动只建索引、请求即 top、重复请求快路径、`-v` 补录、依赖过期、参数组合和定位状态码。
 - [test_rescan.py](<../backend/tests/test_rescan.py>) 覆盖索引重建、模块清理、同名声明移动、失败回滚和布局保留。
+- [test_preprocess.py](<../backend/tests/test_preprocess.py>) 覆盖 `POST /api/reload`、嵌套清单、`-I`/`-D` 等价语法、原子失败回滚及未接纳 `-v` 声明清理。
+- [test_macro_source_ranges.py](<../backend/tests/test_macro_source_ranges.py>) 覆盖宏生成 always block 的源码调用位置。
 - [test_module_declarations.py](<../backend/tests/test_module_declarations.py>) 覆盖声明扫描和 v list 语义。
 
 详细构建命令和当前测试统计见 [handoff.md](<../handoff.md>)。
 
 ## 6. 当前实现边界
+
+宏展开生成的 `always`/`always_ff` 源码范围映射到实际宏调用点；普通 RTL 与 include 文件的范围仍使用 Slang 原始文件位置。该行为由 `test_macro_source_ranges.py` 回归。
 
 - 普通源码仍作为 design unit 提交给 Slang，只 elaborate 请求的 top。若普通源码规模成为瓶颈，再评估按闭包裁剪。
 - `-v` 模块按闭包增量加入。未被请求闭包触达的模块不发布。

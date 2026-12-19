@@ -13,18 +13,29 @@ The extension has no runtime dependencies and no build step: `src/` and `media/`
 are plain CommonJS and plain browser scripts. Packaging needs `@vscode/vsce`
 once, outside the extension.
 
-## Install
+## Package and install
+
+Prepare the desktop dependencies once (this downloads VS Code, Xvfb and the
+Node modules, and is the only step that needs the network):
 
 ```bash
 cd frontend
-# vsce is a packaging tool, not a dependency of the extension.
-vsce package --no-dependencies --allow-missing-repository
+node test/desktop/setup.cjs
+```
+
+Then package the extension. This reuses the `@vscode/vsce` installed under
+`test/desktop/node_modules` and never runs `npm install` or accesses the
+network; if vsce is missing it says so and exits without packaging.
+
+```bash
+npm run package
 code --install-extension live-schematic-0.1.0.vsix
 ```
 
-The package contains `src/` (the extension host), `media/` (the page) and the
-manifest. `npm test` needs only Node (20 or newer); it runs against captured
-backend responses and makes no network calls.
+The VSIX lands in `frontend/` and is git-ignored. The package contains `src/`
+(the extension host), `media/` (the page) and the manifest. `npm test` needs
+only Node (20 or newer); it runs against captured backend responses and makes
+no network calls.
 
 ## Use
 
@@ -80,8 +91,10 @@ backend responses and makes no network calls.
    - a coloured bar per clock domain (edge, clock, reset and reset kind in the
      legend) and an `EN` badge for enables, which are never drawn as wires.
 4. Drag a box to move it. The position is saved in that module variant's layout
-   document, so it survives **Refresh** and reopening. Drags snap to a 10 px
-   grid, and the eight-square outline shows the selection.
+   document, so it survives **Refresh** and reopening. Refresh reloads the root
+   and nested file lists before reading the graph, so saved `-I`/`-D` changes
+   take effect without restarting the backend. Drags snap to a 10 px grid, and
+   the eight-square outline shows the selection.
 5. Select a box and press **Go to source** in the inspector (or run
    **Live Schematic: Go to Source**) to jump to the RTL definition or to one
    instance's line.

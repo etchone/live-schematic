@@ -10,7 +10,7 @@ Live Schematic 读取 SystemVerilog 项目，分析模块、端口、实例、�
 
 - 通过 `-f <vlist> <db-path>` 启动后端。
 - v list 可以递归包含内部 `-f` 文件列表。
-- v list 支持 `+incdir+`、`+define+` 和 `-v`。
+- v list 支持 `+incdir+`、`-I path`、`-Ipath`、`+define+`、`-D NAME[=value]`、`-DNAME[=value]` 和 `-v`。`-I` 与 `+incdir+`、`-D` 与 `+define+` 分别等价；每行一个 `-I` 或 `-D` 项，选项按出现顺序参与分析配置。
 - `-v` 文件作为可解析的普通源文件使用。启动时跳过这些文件的声明索引扫描，依赖闭包触达后补录索引并标记来源。
 - 相对路径以进程启动目录为基准。数据库中的相对源文件路径以数据库所在目录为基准。
 - v list 或其引用的输入文件不可读时启动失败，且不创建数据库。
@@ -45,6 +45,7 @@ Live Schematic 读取 SystemVerilog 项目，分析模块、端口、实例、�
 | `GET /api/modules/<name>/layout` | 读取模块变体的布局文档。 |
 | `PUT /api/modules/<name>/layout` | 整体替换或清除模块变体的布局文档。 |
 | `POST /api/rescan` | 重扫普通源码声明索引并清理已确认失效的分析数据。 |
+| `POST /api/reload` | 重读根及嵌套 v list；有效配置变化时原子更新声明索引并使分析结果过期，不执行 elaboration、不清理布局。返回 `{"changed": boolean}`。 |
 
 逻辑块只由 REST 定义并由 SQLite 保存。后端不读取或写回 RTL 注释。
 
@@ -63,7 +64,7 @@ Live Schematic 读取 SystemVerilog 项目，分析模块、端口、实例、�
 
 ## 7. 待确认事项
 
-- 除 `+incdir+`、`+define+`、`-f` 和 `-v` 外的编译选项范围。
+- 除 `+incdir+`、`-I`、`+define+`、`-D`、`-f` 和 `-v` 外的编译选项范围。
 - 无默认值的顶层参数的产品处理方式。
 - 同步复位有效极性的展示方式。
 - 布局并发写入、版本检查和前端一致性检查。

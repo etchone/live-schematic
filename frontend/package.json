@@ -19,7 +19,8 @@
   ],
   "main": "./src/extension.js",
   "scripts": {
-    "test": "node --test test/"
+    "test": "node --test test/",
+    "package": "node test/desktop/package-vsix.cjs"
   },
   "contributes": {
     "commands": [

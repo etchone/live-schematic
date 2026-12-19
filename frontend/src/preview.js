@@ -5,6 +5,9 @@
 // page receives. node:test drives it with a scripted client.
 //
 // A load of one preview:
+//   0. POST /api/reload                       only when the user asked to
+//                                             refresh the project; rescans the
+//                                             files before anything is read
 //   1. GET /api/modules/<m>[?params]          the graph of one variant
 //   2. GET /api/modules/<t>[?params]          the target graph of each distinct
 //                                             instance target, for its pins
@@ -73,8 +76,13 @@ class PreviewModel {
     return this.reload();
   }
 
-  // Reloads the current variant. A newer load supersedes a running one.
-  async reload() {
+  // Reloads the current variant. A newer load supersedes a running one, aborting
+  // whichever request (project rescan or graph read) is in flight. With
+  // `reloadProject` the user explicitly refreshed the project: the rescan must
+  // succeed first, and only then is the graph read again. Every other caller
+  // (opening the panel, a settings change) reads the current publication
+  // without rescanning the project.
+  async reload(options = {}) {
     if (!this.request) return;
     const generation = ++this.generation;
     this.request.controller?.abort();
@@ -82,12 +90,23 @@ class PreviewModel {
     this.request.controller = controller;
     this.phase = 'loading';
     this.last = null;
-    this.onUpdate({ type: 'busy', text: `Loading ${this.title()}…` });
+    this.error = null;
+    const refreshProject = options.reloadProject === true;
     const { module, parameters } = this.request;
+    this.onUpdate({ type: 'busy', text: refreshProject ? `Refreshing the project for ${this.title()}…` : `Loading ${this.title()}…` });
     try {
+      let projectNotice = null;
+      if (refreshProject) {
+        const project = await this.client.reloadProject(controller.signal);
+        if (generation !== this.generation) return;
+        const changed = project?.changed === true;
+        projectNotice = changed ? 'Project files changed; the preview was refreshed.' : 'No project files changed; the preview was refreshed.';
+        this.onUpdate({ type: 'busy', text: `${changed ? 'Project files changed' : 'No project files changed'}; loading ${this.title()}…` });
+      }
       const graph = checkGraph(await this.client.getGraph(module, parameters, controller.signal), module);
       if (generation !== this.generation) return;
       const notices = [];
+      if (projectNotice) notices.push(projectNotice);
       const targets = [];
       const wanted = new Map();
       for (const instance of graph.instances ?? []) {

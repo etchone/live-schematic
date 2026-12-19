@@ -4,7 +4,7 @@
 
 ## 已交付
 
-- 通过 v list 导入 SystemVerilog 项目，支持嵌套 `-f`、`+incdir+`、`+define+` 和 `-v`。
+- 通过 v list 导入 SystemVerilog 项目，支持嵌套 `-f`、`+incdir+`/`-I`、`+define+`/`-D` 和 `-v`；预览 Refresh 可热重载清单，不重启后端。
 - 启动建立普通源码的模块声明索引。模块图在查询时按 top 按需解析并增量发布。
 - 按依赖文件 mtime 检测变体过期，支持头文件和子模块传递依赖。
 - 通过 `POST /api/rescan` 重扫普通源码并清理失去声明的模块分析数据。

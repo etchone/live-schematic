@@ -6,7 +6,9 @@
 // injected fetch, so the tests drive it without a socket.
 //
 // One request is one call with an AbortSignal: a superseded load aborts its
-// pending reads so a slow answer never lands beside a newer one.
+// pending reads so a slow answer never lands beside a newer one. The extension
+// host is also the only caller of POST /api/reload: the page's Refresh button
+// and the Refresh command ask it to rescan the project before reading a graph.
 
 const SEGMENT = /^[^/?#\s]+$/;
 
@@ -57,12 +59,14 @@ function describe(status, body, request) {
   if (status === 0) return request.reason;
   switch (status) {
     case 404:
+      if (request.reload) return `The backend answered HTTP 404${diagnostic ? `: ${diagnostic}` : '.'}`;
       return diagnostic.startsWith('module variant not found')
         ? `${request.module} has no published ${request.variant} variant in this backend.`
         : `Module ${JSON.stringify(request.module)} was not found in this backend.`;
     case 400:
       return `The backend rejected the request: ${diagnostic || 'invalid request'}`;
     case 422:
+      if (request.reload) return `The backend could not reload the project${diagnostic ? `: ${diagnostic}` : '.'}`;
       return `The backend could not analyse ${JSON.stringify(request.module)}${diagnostic ? `: ${diagnostic}` : '.'}`;
     case 500:
     case 502:
@@ -84,18 +88,19 @@ function createClient(options = {}) {
   const timeoutMs = options.timeoutMs ?? 8000;
   const baseUrl = normalizeBaseUrl(options.baseUrl);
 
-  async function request(module, suffix, extra = {}) {
-    const url = `${baseUrl}${modulePath(module)}${suffix}${variantQuery(extra.parameters)}`;
-    const variant = Object.keys(extra.parameters ?? {}).length
-      ? `(${Object.entries(extra.parameters).map(([key, value]) => `${key}=${value}`).join(', ')})`
-      : 'default';
+  // One HTTP exchange on a path under the backend root. A request body is
+  // optional; without one no content-type is sent, so POST /api/reload is a
+  // bare request as the backend expects.
+  async function send(path, extra = {}) {
+    const url = `${baseUrl}${path}${variantQuery(extra.parameters)}`;
+    const payload = extra.body === undefined ? undefined : JSON.stringify(extra.body);
     let response;
     let text;
     try {
       response = await fetchFn(url, {
         method: extra.method ?? 'GET',
-        headers: extra.method === 'PUT' ? { 'content-type': 'application/json' } : { accept: 'application/json' },
-        body: extra.method === 'PUT' ? JSON.stringify(extra.body) : undefined,
+        headers: payload === undefined ? { accept: 'application/json' } : { 'content-type': 'application/json', accept: 'application/json' },
+        body: payload,
         signal: timeoutSignal(extra.signal, timeoutMs),
       });
       text = await response.text();
@@ -115,8 +120,15 @@ function createClient(options = {}) {
         throw new BackendError(`The backend answered ${url} with data that is not JSON.`, { status: response.status, url });
       }
     }
-    if (!response.ok) throw new BackendError(describe(response.status, body, { module, variant }), { status: response.status, url });
+    if (!response.ok) throw new BackendError(describe(response.status, body, extra.context ?? {}), { status: response.status, url });
     return body;
+  }
+
+  async function request(module, suffix, extra = {}) {
+    const variant = Object.keys(extra.parameters ?? {}).length
+      ? `(${Object.entries(extra.parameters).map(([key, value]) => `${key}=${value}`).join(', ')})`
+      : 'default';
+    return send(`${modulePath(module)}${suffix}`, { ...extra, context: { module, variant } });
   }
 
   return {
@@ -130,6 +142,17 @@ function createClient(options = {}) {
     putLayout: (module, parameters, document, signal) => request(module, '/layout', { parameters, method: 'PUT', body: document, signal }),
     getSource: (module, signal) => request(module, '/source', { signal }),
     getInstanceSource: (module, instance, signal) => request(module, `/instances/${segment(instance)}/source`, { signal }),
+    // Rescans the project files (the v list and its sources) and answers
+    // `{ changed }`; a successful answer is the permission to read graphs
+    // again. Only a user's explicit refresh asks for this.
+    async reloadProject(signal) {
+      const path = '/api/reload';
+      const body = await send(path, { method: 'POST', signal, context: { reload: true } });
+      if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.changed !== 'boolean') {
+        throw new BackendError(`The backend answered ${baseUrl}${path} without a boolean changed field.`, { status: 200, url: `${baseUrl}${path}` });
+      }
+      return { changed: body.changed };
+    },
   };
 }
 

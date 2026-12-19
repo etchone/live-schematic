@@ -100,6 +100,24 @@ Pistache HTTP handler 的请求解析上限设置为 16 MiB。该限制按完整
 
 本节点把依赖获取移入 configure：`FetchContent` 固定 Slang v12.2（附注 tag 剥离到提交 `1130e4d42f799d2915b3253dfa9ff429f8cd3e14`，与旧本地前缀同一提交）、SQLite 3.46.1 amalgamation、Pistache 0.4.26 和 nlohmann-json 3.12.0；URL 依赖带 SHA256 和 `DOWNLOAD_EXTRACT_TIMESTAMP`，Slang 自己的 fmt、boost::regex、tomlplusplus、mimalloc 由它的 `external/CMakeLists.txt` 获取。工程加入 C 语言以编译 sqlite3 amalgamation；`CMAKE_POLICY_VERSION_MINIMUM=3.5` 只为放行 Pistache 内置 rapidjson 的旧版本要求。旧 CMake 中针对单 ABI 安装包修正 `SLANG_DEBUG` 的代码删除，Slang 与本工程现在在同一构建树内编译。
 
-CoralNPU 由测试时的 fixture setup 准备，见「验收命令」一节。CTest 现有 19 项：18 组回归加 `backend_coralnpu_checkout`。
+CoralNPU 由测试时的 fixture setup 准备，见「验收命令」一节。CTest 当前注册 20 项：18 组后端回归、`backend_coralnpu_checkout` fixture 和 `backend_coralnpu_skip_contract`。
 
 端到端验收尚未完成。此前干净副本里无参数 configure 和构建成功过，但当时测试脚本仍是旧的 fixture 逻辑，之后加入的 fixture 改动和 `DOWNLOAD_EXTRACT_TIMESTAMP` 尚未经过一次完整构建与全量 CTest。下一步用 `git clone` 加 `git submodule update --init` 得到全新工作区，按「验收命令」复跑，把退出码、CTest 汇总和实际用例数补进本节。
+
+## 2026-12-19 回归修复与审查
+
+前端拖动现在在稳定画布节点捕获指针；丢失释放状态、`pointercancel` 或 capture 丢失时回滚临时坐标，不发送布局写入。`frontend/test/page.test.js` 覆盖捕获释放、丢失 `pointerup` 和取消路径。前端离线回归 **93/93** 通过。
+
+CoralNPU fixture 下载失败和依赖用例找不到固定 checkout 时统一返回 77，CTest 将 setup、manifest 与 graph 测试标为 `Skipped`；新增 `backend_coralnpu_skip_contract` 检查返回码和 CTest 注册属性，避免离线时把未执行的覆盖误报成 Passed。独立 `BUILD_SERVER=OFF` 构建中，使用 `env PATH=/nonexistent PYTHONDONTWRITEBYTECODE=1 /usr/bin/ctest --test-dir backend/build/review-inputs-dEFTgr -R 'backend_(coralnpu|input_contract)' --output-on-failure` 验证 checkout 与 manifest 为 Skipped，输入契约和跳过契约通过。另在既有 Release 构建跳过 CoralNPU 后端用例 **16/16** 通过；新 CTest 注册尚未在完整 `BUILD_SERVER=ON` 构建中全量验收。
+
+审查发现 `project_service.cpp` 对未命中的模块重复扫描 `-v` 文本声明，属于未量化的纯性能问题，当前无已知正确性影响。本节点不改生产代码；后续若评估，应惰性按库快照缓存并在 `admit()` 刷新时失效，同时保留 rescan 的 `gone` 保护，另补运行中 `-v` 文本变化回归和独立基准。人工体验验收及全新工作区完整构建验收仍待做。
+
+## 2026-12-19 Filelist 热重载与兼容语法
+
+filelist 支持 `-I path`、`-Ipath` 和 `-D NAME[=value]`、`-DNAME[=value]`，分别归一到 `+incdir+` 与 `+define+` 的同一有序配置；等价改写不使分析缓存失效。VS Code 预览 Refresh 和 Refresh 命令先调用 `POST /api/reload`，成功后只重取当前面板的模块图；首次打开、子模块读取和设置变更不触发 reload。
+
+`POST /api/reload` 重读启动时的根与嵌套清单。有效配置未变时返回 `{"changed":false}` 且不访问数据库；变化时在单个事务中更新声明索引、清理失去清单证据的分析模块、失效依赖记录并保留布局，不执行 elaboration。候选状态读取或数据库提交失败时保留旧状态（分别返回 422/500）。当前 SQLite 连接的临时 `reload_proof` 记录尚未接纳 `-v` 声明的既有模块证明，避免连续刷新丢失清理证据；未接纳的库文件仍不进入声明索引。
+
+真实 `fpu-tune` 工程只在 `backend/build/reload-exec/real/fpu-tune` 临时副本上验收，原始 `cvfpu.f` SHA256 前后相同。临时清单移除了 21 个 common_cells 测试平台条目和 2 个独立 `.svh` 条目，并在刷新时添加 `-I third_party/cvfpu/src/common_cells/include`。实测最初 `GET /api/modules/fpnew_top` 返回缺失 `registers.svh` 的 422；同一后端进程接受 reload（changed=true）后 graph 返回 200，包含 22 个端口、5 个实例、42 个 net、30 个 block。无改动 reload 返回 changed=false；无效清单返回 422 后旧 graph 仍可查询，PID 和监听端口全过程不变。
+
+宏展开生成的语法节点源码位置映射到宏调用点，避免 Slang 虚拟宏 buffer 的空路径导致发布失败；`backend_macro_source_ranges` 对此回归。独立 Release 离线构建成功，全量 CTest **21/21** 通过，前端离线测试 **108/108** 通过。构建、CTest 和真实工程详细记录位于 `backend/build/reload-exec/exec/logs/`。

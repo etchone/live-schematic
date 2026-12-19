@@ -187,19 +187,26 @@ test('the inspector describes a selection and offers the source jump', () => {
 test('dragging a symbol snaps it to the grid and posts one move', () => {
   const { page: app } = page();
   render(app, fixture('top'), { targets: [fixture('leaf')] });
-  const symbol = byAttribute(app.$('diagram'), 'data-key', 'instance:u_named')[0];
+  const diagram = app.$('diagram');
+  const captured = [];
+  const released = [];
+  diagram.setPointerCapture = (id) => captured.push(id);
+  diagram.releasePointerCapture = (id) => released.push(id);
+  const symbol = byAttribute(diagram, 'data-key', 'instance:u_named')[0];
   const body = all(symbol).find((element) => element.getAttribute('class') === 'body');
   const before = app.scene.buildScene(fixture('top'), { targets: [fixture('leaf')] }).symbols.find((item) => item.key === 'instance:u_named');
-  app.pointer('pointerdown', body, { clientX: 100, clientY: 100 });
+  app.pointer('pointerdown', body, { clientX: 100, clientY: 100, pointerId: 1 });
   app.pointer('pointermove', body, { clientX: 143, clientY: 137 });
-  app.pointer('pointerup', body);
+  app.pointer('pointerup', body, { pointerId: 1 });
   const moves = app.posted.filter((message) => message.type === 'move');
   assert.equal(moves.length, 1);
   assert.equal(moves[0].key, 'instance:u_named');
   assert.equal(moves[0].x % 10, 0, 'snapped to the 10 px grid');
   assert.equal(moves[0].y % 10, 0);
   assert.notEqual(moves[0].x, before.x);
-  const after = byAttribute(app.$('diagram'), 'data-key', 'instance:u_named')[0].getAttribute('transform');
+  assert.deepEqual(captured, [1], 'the canvas captures the pointer so an outside pointerup returns');
+  assert.deepEqual(released, [1], 'the end of the drag releases the capture');
+  const after = byAttribute(diagram, 'data-key', 'instance:u_named')[0].getAttribute('transform');
   assert.equal(after, `translate(${moves[0].x} ${moves[0].y})`, 'the box moved with the saved point');
   // A click that does not move never posts a move.
   const refreshed = page();
@@ -208,6 +215,50 @@ test('dragging a symbol snaps it to the grid and posts one move', () => {
   refreshed.page.pointer('pointerdown', box, { clientX: 10, clientY: 10 });
   refreshed.page.pointer('pointerup', box);
   assert.equal(refreshed.page.posted.filter((message) => message.type === 'move').length, 0);
+});
+
+test('a drag whose pointerup was lost stops moving and never saves', () => {
+  const { page: app } = page();
+  render(app, fixture('top'), { targets: [fixture('leaf')] });
+  const diagram = app.$('diagram');
+  const symbol = byAttribute(diagram, 'data-key', 'instance:u_named')[0];
+  const body = all(symbol).find((element) => element.getAttribute('class') === 'body');
+  const original = symbol.getAttribute('transform');
+  // The fake DOM has no pointer capture; record the calls this test needs.
+  const captured = [];
+  const released = [];
+  diagram.setPointerCapture = (id) => captured.push(id);
+  diagram.releasePointerCapture = (id) => released.push(id);
+  app.pointer('pointerdown', body, { clientX: 100, clientY: 100, pointerId: 7 });
+  assert.deepEqual(captured, [7]);
+  app.pointer('pointermove', body, { clientX: 143, clientY: 137, pointerId: 7, buttons: 1 });
+  assert.notEqual(byAttribute(diagram, 'data-key', 'instance:u_named')[0].getAttribute('transform'), original);
+  // The pointerup was lost, so the next move arrives with no button held.
+  app.pointer('pointermove', body, { clientX: 420, clientY: 420, pointerId: 7, buttons: 0 });
+  app.pointer('pointermove', body, { clientX: 500, clientY: 500, pointerId: 7, buttons: 1 });
+  app.pointer('pointerup', body, { pointerId: 7 });
+  assert.equal(app.posted.filter((message) => message.type === 'move').length, 0, 'a cancelled drag is not saved');
+  assert.equal(byAttribute(diagram, 'data-key', 'instance:u_named')[0].getAttribute('transform'), original, 'the box is back at its saved position');
+  assert.deepEqual(released, [7], 'cancelling releases the pointer capture');
+});
+
+test('pointercancel and a lost capture discard the drag instead of saving it', () => {
+  for (const type of ['pointercancel', 'lostpointercapture']) {
+    const { page: app } = page();
+    render(app, fixture('top'), { targets: [fixture('leaf')] });
+    const diagram = app.$('diagram');
+    const symbol = byAttribute(diagram, 'data-key', 'instance:u_named')[0];
+    const body = all(symbol).find((element) => element.getAttribute('class') === 'body');
+    const original = symbol.getAttribute('transform');
+    diagram.releasePointerCapture = () => {};
+    app.pointer('pointerdown', body, { clientX: 20, clientY: 20, pointerId: 3 });
+    app.pointer('pointermove', body, { clientX: 120, clientY: 120, pointerId: 3, buttons: 1 });
+    assert.notEqual(byAttribute(diagram, 'data-key', 'instance:u_named')[0].getAttribute('transform'), original);
+    app.pointer(type, type === 'lostpointercapture' ? diagram : body, { pointerId: 3 });
+    app.pointer('pointerup', body, { pointerId: 3 });
+    assert.equal(app.posted.filter((message) => message.type === 'move').length, 0, `${type} does not save`);
+    assert.equal(byAttribute(diagram, 'data-key', 'instance:u_named')[0].getAttribute('transform'), original, `${type} restores the saved point`);
+  }
 });
 
 test('a stored point places the symbol and a foreign document says so', () => {

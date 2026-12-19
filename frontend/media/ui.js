@@ -424,16 +424,50 @@
     }
 
     let pressed = null;
+    const canvas = $('diagram');
+    const redraw = (symbol) => {
+      for (const pin of [...symbol.inPins, ...symbol.controls, ...symbol.outPins]) pin.point = symbol.pointOf(pin);
+      state.routes = window.LiveSchematicScene.routes(state.scene);
+      draw();
+    };
+    const release = (save) => {
+      if (!pressed) return;
+      const drag = pressed;
+      pressed = null;
+      if (drag.pointerId !== undefined && typeof canvas.releasePointerCapture === 'function') {
+        try { canvas.releasePointerCapture(drag.pointerId); } catch (error) { /* no longer captured */ }
+      }
+      if (!drag.moved) return;
+      if (!save) {
+        drag.symbol.x = drag.originX;
+        drag.symbol.y = drag.originY;
+        redraw(drag.symbol);
+        return;
+      }
+      api.postMessage({ type: 'move', key: drag.symbol.key, x: drag.symbol.x, y: drag.symbol.y });
+      write($('status'), state.layout.foreign ? 'Moved on screen only: the stored layout document is read only.' : 'Saving position…');
+    };
     root.addEventListener('pointerdown', (event) => {
       if (!state.scene || event.button !== 0) return;
       const target = targetOf(event.target);
       if (!target || target.kind !== 'symbol') return;
       const symbol = state.scene.symbols.find((candidate) => candidate.key === target.key);
       if (!symbol) return;
-      pressed = { symbol, x: event.clientX, y: event.clientY, originX: symbol.x, originY: symbol.y, moved: false };
+      pressed = { symbol, x: event.clientX, y: event.clientY, originX: symbol.x, originY: symbol.y, pointerId: event.pointerId, moved: false };
+      // Capture on the canvas, which survives draw() replacing its children, so
+      // a pointerup outside the page still reaches this drag.
+      if (event.pointerId !== undefined && typeof canvas.setPointerCapture === 'function') {
+        try { canvas.setPointerCapture(event.pointerId); } catch (error) { /* the buttons check below still ends the drag */ }
+      }
     });
     root.addEventListener('pointermove', (event) => {
       if (!pressed) return;
+      // A pointerup lost outside the page leaves the next move with no buttons
+      // held: cancel the drag instead of following the pointer and saving it.
+      if (event.buttons === 0) {
+        release(false);
+        return;
+      }
       const dx = event.clientX - pressed.x;
       const dy = event.clientY - pressed.y;
       if (!pressed.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
@@ -442,20 +476,11 @@
       const symbol = pressed.symbol;
       symbol.x = Math.max(0, Math.round((pressed.originX + dx) / GRID) * GRID);
       symbol.y = Math.max(0, Math.round((pressed.originY + dy) / GRID) * GRID);
-      for (const pin of [...symbol.inPins, ...symbol.controls, ...symbol.outPins]) pin.point = symbol.pointOf(pin);
-      state.routes = window.LiveSchematicScene.routes(state.scene);
-      draw();
+      redraw(symbol);
     });
-    const release = () => {
-      if (!pressed) return;
-      const drag = pressed;
-      pressed = null;
-      if (!drag.moved) return;
-      api.postMessage({ type: 'move', key: drag.symbol.key, x: drag.symbol.x, y: drag.symbol.y });
-      write($('status'), state.layout.foreign ? 'Moved on screen only: the stored layout document is read only.' : 'Saving position…');
-    };
-    root.addEventListener('pointerup', release);
-    root.addEventListener('pointercancel', release);
+    root.addEventListener('pointerup', () => release(true));
+    root.addEventListener('pointercancel', () => release(false));
+    root.addEventListener('lostpointercapture', () => release(false));
     root.addEventListener('click', (event) => {
       const target = targetOf(event.target);
       select(target);

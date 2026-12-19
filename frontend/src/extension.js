@@ -184,7 +184,9 @@ function handleMessage(model, message) {
       model.replay();
       break;
     case 'refresh':
-      reload(model);
+      // The page's Refresh and Retry buttons are explicit user requests: they
+      // rescan the project before reloading this panel's graph.
+      reload(model, { reloadProject: true });
       break;
     case 'move':
       if (typeof message.key !== 'string' || !Number.isFinite(message.x) || !Number.isFinite(message.y)) return;
@@ -258,20 +260,20 @@ function setActive(key) {
 function refreshActive() {
   const entry = panels.get(current) ?? [...panels.values()][0];
   if (!entry) return vscode.window.showInformationMessage('No Live Schematic preview is open. Run "Live Schematic: Open Module Preview".');
-  return reload(entry.model);
+  return reload(entry.model, { reloadProject: true });
 }
 
 // Points a preview at the backend the current settings select — starting,
 // replacing or reusing the hosted process — and loads again. A backend that
 // cannot be started leaves the panel with its last render and an error.
-async function reload(model) {
+async function reload(model, options) {
   try {
     model.client = await client();
   } catch (error) {
     vscode.window.showErrorMessage(error.message);
     return undefined;
   }
-  return model.reload();
+  return model.reload(options);
 }
 
 function extensionRoot() {

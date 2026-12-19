@@ -21,9 +21,19 @@ const GRAPHS = JSON.parse(JSON.stringify({}));
 // recorded, so a test can say exactly what the host asked for.
 function backend(graphs) {
   const calls = [];
-  const fetch = async (url, options = {}) => {
-    calls.push({ url, method: options.method ?? 'GET', body: options.body });
+  const server = {
+    calls,
+    // The project rescan's answer; a test can make it fail or report no change.
+    reloadAnswer: { status: 200, body: { changed: true } },
+  };
+  server.fetch = async (url, options = {}) => {
+    calls.push({ url, method: options.method ?? 'GET', headers: options.headers ?? {}, body: options.body });
     const path = new URL(url).pathname;
+    if (path === '/api/reload') {
+      const answer = server.reloadAnswer;
+      if (answer instanceof Error) throw answer;
+      return { ok: answer.status >= 200 && answer.status < 300, status: answer.status, text: async () => JSON.stringify(answer.body) };
+    }
     const layout = path.endsWith('/layout');
     const name = decodeURIComponent(/\/api\/modules\/([^/?]+)/.exec(path)?.[1] ?? '');
     // Source ranges, as the backend answers them: the definition and one
@@ -41,7 +51,7 @@ function backend(graphs) {
     if (!layout && !body) return { ok: false, status: 404, text: async () => JSON.stringify({ error: `module not found: ${name}` }) };
     return { ok: true, status: 200, text: async () => JSON.stringify(body) };
   };
-  return { fetch, calls };
+  return server;
 }
 
 function extensionOf(options = {}) {
@@ -67,6 +77,16 @@ function extensionOf(options = {}) {
 
 const panelOf = (fake) => fake.panels[fake.panels.length - 1];
 const types = (panel) => panel.webview.posted.map((message) => message.type);
+const reloadRequests = (server) => server.calls.filter((call) => new URL(call.url).pathname === '/api/reload');
+const graphRequests = (server, name) => server.calls.filter((call) => call.url.endsWith(`/api/modules/${name}`));
+
+async function waitFor(predicate, message) {
+  for (let index = 0; index < 100; index += 1) {
+    if (predicate()) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.fail(message);
+}
 
 test('activate registers every contributed command', () => {
   const { fake, extension, restore } = extensionOf();
@@ -81,7 +101,7 @@ test('activate registers every contributed command', () => {
 });
 
 test('Open Module Preview creates a panel beside the editor and starts a load', async () => {
-  const { fake, restore } = extensionOf();
+  const { fake, server, restore } = extensionOf();
   try {
     await fake.run('liveSchematic.openPreview');
     assert.equal(fake.errors.length, 0, `the command must not fail: ${fake.errors.join(' | ')}`);
@@ -98,6 +118,9 @@ test('Open Module Preview creates a panel beside the editor and starts a load', 
     assert.equal(render.graph.name, 'top');
     assert.deepEqual(render.targets.map((target) => target.name), ['leaf']);
     assert.deepEqual(render.layout, { nodes: {}, foreign: false, reason: 'empty' });
+    assert.equal(reloadRequests(server).length, 0, 'opening a preview does not rescan the project');
+    assert.equal(graphRequests(server, 'top').length, 1);
+    assert.equal(graphRequests(server, 'leaf').length, 1, 'a target graph is read without scanning the project');
   } finally {
     restore();
   }
@@ -166,15 +189,25 @@ test('a malformed move is not sent to the backend', async () => {
   }
 });
 
-test('Refresh reloads the open variant', async () => {
+test('Refresh rescans the project once, then reads the graph', async () => {
   const { fake, server, restore } = extensionOf();
   try {
     await fake.run('liveSchematic.openPreview');
-    const before = server.calls.filter((call) => call.url.endsWith('/api/modules/top')).length;
+    const before = server.calls.length;
     await fake.run('liveSchematic.refresh');
-    const after = server.calls.filter((call) => call.url.endsWith('/api/modules/top')).length;
-    assert.equal(after, before + 1);
-    assert.equal(panelOf(fake).webview.posted.at(-1).type, 'render');
+    const fresh = server.calls.slice(before);
+    const reloads = fresh.filter((call) => new URL(call.url).pathname === '/api/reload');
+    assert.equal(reloads.length, 1, 'one project rescan per Refresh');
+    assert.equal(reloads[0].method, 'POST');
+    assert.equal(reloads[0].url, 'http://127.0.0.1:8080/api/reload');
+    assert.equal(reloads[0].body, undefined, 'the rescan request has no body');
+    const post = fresh.indexOf(reloads[0]);
+    const graph = fresh.findIndex((call) => call.url.endsWith('/api/modules/top'));
+    assert.ok(graph > post, 'the graph is read only after the rescan succeeded');
+    assert.equal(fresh.filter((call) => call.url.endsWith('/api/modules/leaf')).length, 1, 'target graphs do not rescan again');
+    const render = panelOf(fake).webview.posted.at(-1);
+    assert.equal(render.type, 'render');
+    assert.equal(render.notices[0], 'Project files changed; the preview was refreshed.');
   } finally {
     restore();
   }
@@ -193,17 +226,75 @@ test('changing the backend URL reloads the open preview against the new address'
     for (let index = 0; index < 50 && panelOf(fake).webview.posted.at(-1).type !== 'render'; ++index) await new Promise((resolve) => setImmediate(resolve));
     assert.ok(server.calls.slice(before).some((call) => call.url.startsWith('http://example.test:9999/api/modules/top')), 'the open variant reloads against the new address');
     assert.equal(panelOf(fake).webview.posted.at(-1).type, 'render', 'the panel shows the reloaded graph');
+    assert.equal(reloadRequests(server).length, 0, 'a settings change reads the current publication without rescanning');
   } finally {
     restore();
   }
 });
 
 test('opening the same variant twice reuses its panel', async () => {
-  const { fake, restore } = extensionOf();
+  const { fake, server, restore } = extensionOf();
   try {
     await fake.run('liveSchematic.openPreview', 'top');
     await fake.run('liveSchematic.openPreview', 'top');
     assert.equal(fake.panels.length, 1, 'one panel per module variant');
+    assert.equal(reloadRequests(server).length, 0, 'revealing an open preview does not rescan the project');
+  } finally {
+    restore();
+  }
+});
+
+test('the page Refresh message rescans the project and then reloads its graph', async () => {
+  const { fake, server, restore } = extensionOf();
+  try {
+    await fake.run('liveSchematic.openPreview');
+    const panel = panelOf(fake);
+    panel.webview.posted.length = 0;
+    const before = server.calls.length;
+    panel.receive({ type: 'refresh' });
+    await waitFor(() => panel.webview.posted.at(-1)?.type === 'render', 'the page refresh to render');
+    const fresh = server.calls.slice(before);
+    assert.equal(fresh.filter((call) => new URL(call.url).pathname === '/api/reload').length, 1);
+    assert.equal(fresh.filter((call) => call.url.endsWith('/api/modules/top')).length, 1);
+    assert.ok(fresh.findIndex((call) => new URL(call.url).pathname === '/api/reload') < fresh.findIndex((call) => call.url.endsWith('/api/modules/top')));
+    assert.equal(panel.webview.posted.at(-1).notices[0], 'Project files changed; the preview was refreshed.');
+  } finally {
+    restore();
+  }
+});
+
+test('a refresh that changes no project files still reloads the graph', async () => {
+  const { fake, server, restore } = extensionOf();
+  try {
+    server.reloadAnswer = { status: 200, body: { changed: false } };
+    await fake.run('liveSchematic.openPreview');
+    const before = graphRequests(server, 'top').length;
+    await fake.run('liveSchematic.refresh');
+    assert.equal(graphRequests(server, 'top').length, before + 1);
+    const render = panelOf(fake).webview.posted.at(-1);
+    assert.equal(render.type, 'render');
+    assert.equal(render.notices[0], 'No project files changed; the preview was refreshed.');
+  } finally {
+    restore();
+  }
+});
+
+test('a failed project rescan errors without reading the graph and a later refresh recovers', async () => {
+  const { fake, server, restore } = extensionOf();
+  try {
+    await fake.run('liveSchematic.openPreview');
+    const panel = panelOf(fake);
+    const before = graphRequests(server, 'top').length;
+    server.reloadAnswer = { status: 500, body: { error: 'database is locked' } };
+    await fake.run('liveSchematic.refresh');
+    assert.equal(graphRequests(server, 'top').length, before, 'no graph is read when the rescan fails');
+    assert.equal(panel.webview.posted.at(-1).type, 'error');
+    assert.match(panel.webview.posted.at(-1).message, /database is locked/);
+    assert.match(fake.errors.at(-1), /database is locked/);
+    server.reloadAnswer = { status: 200, body: { changed: true } };
+    await fake.run('liveSchematic.refresh');
+    assert.equal(graphRequests(server, 'top').length, before + 1);
+    assert.equal(panel.webview.posted.at(-1).type, 'render', 'the next refresh recovers');
   } finally {
     restore();
   }
