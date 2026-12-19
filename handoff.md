@@ -121,3 +121,9 @@ filelist 支持 `-I path`、`-Ipath` 和 `-D NAME[=value]`、`-DNAME[=value]`，
 真实 `fpu-tune` 工程只在 `backend/build/reload-exec/real/fpu-tune` 临时副本上验收，原始 `cvfpu.f` SHA256 前后相同。临时清单移除了 21 个 common_cells 测试平台条目和 2 个独立 `.svh` 条目，并在刷新时添加 `-I third_party/cvfpu/src/common_cells/include`。实测最初 `GET /api/modules/fpnew_top` 返回缺失 `registers.svh` 的 422；同一后端进程接受 reload（changed=true）后 graph 返回 200，包含 22 个端口、5 个实例、42 个 net、30 个 block。无改动 reload 返回 changed=false；无效清单返回 422 后旧 graph 仍可查询，PID 和监听端口全过程不变。
 
 宏展开生成的语法节点源码位置映射到宏调用点，避免 Slang 虚拟宏 buffer 的空路径导致发布失败；`backend_macro_source_ranges` 对此回归。独立 Release 离线构建成功，全量 CTest **21/21** 通过，前端离线测试 **108/108** 通过。构建、CTest 和真实工程详细记录位于 `backend/build/reload-exec/exec/logs/`。
+
+## 2026-12-19 SourceManager 重复输入诊断
+
+解析阶段现在会在 Slang `SourceManager` 之前识别两类重复 RTL 输入：同一路径在 filelist 中重复列出，以及某个文件已由 `` `include `` 加载后又作为 filelist source 列出。两类错误均返回 **422**，诊断包含规范化冲突路径、`duplicate RTL source buffer` 和移除重复 filelist 条目的建议；显式头文件位于包含它的源文件之前或之后都能给出相同诊断。未知异常仍保持原有 500 行为。
+
+`backend_preprocess` 新增回归覆盖普通头文件、纯宏头文件、两种列表顺序、重复普通源、正常共享 include、数据库快照不变，以及同一进程 reload 修复后继续查询。后端 `.build/` 已加入 `backend/.gitignore`。独立构建成功，定向回归 **1/1**，全量 CTest **21/21** 通过。
