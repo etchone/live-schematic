@@ -25,6 +25,7 @@ function createVscode(options = {}) {
   const info = [];
   const errors = [];
   const warnings = [];
+  const outputChannels = [];
   const opened = [];
   const panels = [];
   const config = {
@@ -130,6 +131,11 @@ function createVscode(options = {}) {
         info.push(message);
         return Promise.resolve(undefined);
       },
+      createOutputChannel: (name) => {
+        const channel = { name, text: '', shown: false, append(value) { this.text += value; }, appendLine(value) { this.text += `${value}\n`; }, show() { this.shown = true; }, dispose() { this.disposed = true; } };
+        outputChannels.push(channel);
+        return channel;
+      },
       showTextDocument: async (document, showOptions = {}) => {
         state.selection = showOptions.selection;
         opened.push({ kind: 'document', uri: document.uri.toString(), selection: showOptions.selection });
@@ -169,6 +175,7 @@ function createVscode(options = {}) {
     errors,
     warnings,
     info,
+    outputChannels,
     executed,
     state,
     commands,

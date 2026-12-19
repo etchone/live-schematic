@@ -91,10 +91,29 @@ async function waitFor(predicate, message) {
 test('activate registers every contributed command', () => {
   const { fake, extension, restore } = extensionOf();
   try {
-    for (const id of ['liveSchematic.openPreview', 'liveSchematic.refresh', 'liveSchematic.goToSource']) {
+    for (const id of ['liveSchematic.openPreview', 'liveSchematic.refresh', 'liveSchematic.goToSource', 'liveSchematic.showBackendLog']) {
       assert.equal(typeof fake.commands.get(id), 'function', `${id} is registered`);
     }
     assert.equal(typeof extension.deactivate, 'function');
+  } finally {
+    restore();
+  }
+});
+
+test('the backend output channel is created, shown by its command, and released on deactivate', async () => {
+  const { fake, extension, restore } = extensionOf();
+  try {
+    assert.equal(fake.outputChannels.length, 1, 'one output channel is created per activation');
+    const output = fake.outputChannels[0];
+    assert.equal(output.name, 'Live Schematic Backend');
+    assert.equal(output.shown, false, 'the channel is not shown until asked');
+    await fake.run('liveSchematic.showBackendLog');
+    assert.equal(output.shown, true);
+    extension.deactivate();
+    assert.equal(output.disposed, true, 'deactivate releases the output channel');
+    assert.doesNotThrow(() => extension.deactivate(), 'deactivate is safe to call twice');
+    await fake.run('liveSchematic.showBackendLog');
+    assert.equal(fake.errors.length, 0, `no command failed: ${fake.errors.join(' | ')}`);
   } finally {
     restore();
   }

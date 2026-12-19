@@ -20,7 +20,7 @@ const path = require('node:path');
 
 const READY = /^Listening on 127\.0\.0\.1:(\d+)$/;
 
-function createHost({ spawn = spawnProcess, exists = fs.existsSync, startupTimeoutMs = 15000, report = () => {} } = {}) {
+function createHost({ spawn = spawnProcess, exists = fs.existsSync, startupTimeoutMs = 15000, report = () => {}, log = () => {} } = {}) {
   // The process this window is using, with the promise of its base URL.
   let running = null;
 
@@ -78,6 +78,7 @@ function createHost({ spawn = spawnProcess, exists = fs.existsSync, startupTimeo
       });
       let buffered = '';
       child.stdout?.on('data', (chunk) => {
+        log('stdout', String(chunk));
         buffered += chunk;
         for (let newline = buffered.indexOf('\n'); newline !== -1; newline = buffered.indexOf('\n')) {
           const line = buffered.slice(0, newline).trim();
@@ -90,7 +91,9 @@ function createHost({ spawn = spawnProcess, exists = fs.existsSync, startupTimeo
         }
       });
       child.stderr?.on('data', (chunk) => {
-        process_.stderr += chunk;
+        const text = String(chunk);
+        process_.stderr += text;
+        log('stderr', text);
       });
     });
     process_.ready = ready;

@@ -37,6 +37,7 @@ let subscriptions = [];
 // One per window, so two workspaces never share a process, a file list or a
 // database.
 let host = null;
+let backendOutput = null;
 
 // A configured path as the backend expects it: absolute, or resolved against
 // the first workspace folder so a setting such as `rtl/project.f` means the
@@ -282,11 +283,18 @@ function extensionRoot() {
 
 function activate(context, dependencies = {}) {
   subscriptions = context.subscriptions;
-  host = createHost({ ...dependencies, report: (text) => vscode.window.showErrorMessage(text) });
+  backendOutput = vscode.window.createOutputChannel('Live Schematic Backend');
+  context.subscriptions.push(backendOutput);
+  host = createHost({
+    ...dependencies,
+    report: (text) => vscode.window.showErrorMessage(text),
+    log: (stream, text) => backendOutput?.append(`[${stream}] ${text}`),
+  });
   context.subscriptions.push(
     vscode.commands.registerCommand('liveSchematic.openPreview', (input) => openPreview(input)),
     vscode.commands.registerCommand('liveSchematic.refresh', () => refreshActive()),
     vscode.commands.registerCommand('liveSchematic.goToSource', () => goToSource()),
+    vscode.commands.registerCommand('liveSchematic.showBackendLog', () => backendOutput?.show()),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (!event.affectsConfiguration('liveSchematic')) return;
       // A file list or database change replaces the process: the backend binds
@@ -299,6 +307,9 @@ function activate(context, dependencies = {}) {
 function deactivate() {
   for (const entry of panels.values()) entry.panel.dispose();
   host?.stop();
+  const output = backendOutput;
+  backendOutput = null;
+  output?.dispose();
 }
 
 module.exports = { activate, deactivate, moduleOfActiveEditor, parseRequest, panelKey };

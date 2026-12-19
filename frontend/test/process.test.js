@@ -18,6 +18,7 @@ const { EventEmitter } = require('node:events');
 const { Readable } = require('node:stream');
 const { createVscode, loadExtension } = require('./fake-vscode');
 const { fixture } = require('./helpers');
+const { createHost } = require('../src/process');
 
 const OPEN = 'liveSchematic.openPreview';
 
@@ -209,6 +210,54 @@ test('a Listening line split across stdout chunks is still recognised', async ()
     await within(fake.run(OPEN), 'openPreview did not settle while the port was split across chunks');
     assert.equal(fake.errors.length, 0, `the command must not fail: ${fake.errors.join(' | ')}`);
     assert.equal(server.calls[0].url, `http://127.0.0.1:${FIRST_PORT}/api/modules/top`, 'a port split over two chunks is reassembled');
+  } finally {
+    restore();
+  }
+});
+
+test('host forwards backend stdout and stderr to the log callback', async () => {
+  const logs = [];
+  const spawn = createSpawn((child) => {
+    child.writeStdout('indexing the file list\n');
+    setImmediate(() => {
+      child.writeStderr('warning: skipped include\n');
+      setImmediate(() => {
+        // The ready line arrives in two chunks: each chunk is forwarded as it
+        // arrives, and the line is still reassembled for the port.
+        child.writeStdout('Listening on 127.0.0.1:');
+        setImmediate(() => child.writeStdout(`${FIRST_PORT}\n`));
+      });
+    });
+  });
+  const host = createHost({ spawn, exists: () => true, log: (stream, text) => logs.push({ stream, text }) });
+  try {
+    const baseUrl = await within(host.url({ executable: EXECUTABLE, filelist: FILELIST, database: DATABASE }), 'the host never became ready');
+    assert.equal(baseUrl, `http://127.0.0.1:${FIRST_PORT}`, 'the ready line split across chunks still selects the port');
+    await waitFor(() => logs.length === 4, `expected four forwarded chunks, got ${JSON.stringify(logs)}`);
+    assert.deepEqual(logs, [
+      { stream: 'stdout', text: 'indexing the file list\n' },
+      { stream: 'stderr', text: 'warning: skipped include\n' },
+      { stream: 'stdout', text: 'Listening on 127.0.0.1:' },
+      { stream: 'stdout', text: `${FIRST_PORT}\n` },
+    ]);
+  } finally {
+    host.stop();
+  }
+});
+
+test('a backend that fails to start still forwards its stderr to the output channel and reports it', async () => {
+  const spawn = createSpawn((child) => {
+    child.writeStderr('cannot read file list: missing\n');
+    child.closed(1);
+  });
+  const { fake, restore } = extensionWith({ spawn, startupTimeoutMs: 1000 });
+  try {
+    await within(fake.run(OPEN), 'openPreview hung on a backend that exited before printing a port', 3000);
+    assert.equal(fake.errors.length, 1, 'the failure is still reported to the user');
+    assert.match(fake.errors[0], /cannot read file list: missing/, 'the startup diagnostic still carries the stderr text');
+    const output = fake.outputChannels[0];
+    assert.equal(output.name, 'Live Schematic Backend');
+    assert.match(output.text, /\[stderr\] cannot read file list: missing\n/);
   } finally {
     restore();
   }

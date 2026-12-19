@@ -38,6 +38,11 @@
         "command": "liveSchematic.goToSource",
         "title": "Go to Source…",
         "category": "Live Schematic"
+      },
+      {
+        "command": "liveSchematic.showBackendLog",
+        "title": "Show Backend Log",
+        "category": "Live Schematic"
       }
     ],
     "menus": {
