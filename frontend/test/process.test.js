@@ -192,7 +192,7 @@ test('the graph request goes to the port printed on the Listening line', async (
     await within(fake.run(OPEN), 'openPreview did not settle');
     assert.equal(fake.errors.length, 0, `the command must not fail: ${fake.errors.join(' | ')}`);
     assert.ok(server.calls.length > 0, 'the preview requested the graph');
-    assert.equal(server.calls[0].url, `http://127.0.0.1:${FIRST_PORT}/api/modules/top`, 'the request uses the port from stdout, not liveSchematic.backendUrl');
+    assert.equal(server.calls[0].url, `http://127.0.0.1:${FIRST_PORT}/api/modules/top`, 'the request uses the port from stdout');
   } finally {
     restore();
   }
@@ -264,8 +264,8 @@ test('a backend that fails to start still forwards its stderr to the output chan
 });
 
 test('no request is sent before the backend reports its port', async () => {
-  // Ready is one stdout line: until it arrives no request may be aimed at the
-  // configured backendUrl (liveSchematic.backendUrl), which is the wrong port.
+  // Ready is one stdout line: until it arrives no request may be aimed at an
+  // address that is not known yet.
   const spawn = createSpawn(() => {});
   const { fake, spawn: spawned, server, restore } = extensionWith({ spawn });
   try {
@@ -350,6 +350,27 @@ test('changing liveSchematic.database kills the old backend and starts one with 
     await waitFor(() => spawned.calls.length === 2, 'the backend was not restarted after liveSchematic.database changed');
     assert.equal(spawned.calls[0].child.killed, true, 'the process started with the old database is killed');
     assert.deepEqual(spawned.calls[1].args, ['-f', FILELIST, OTHER_DATABASE, '--port', '0'], 'the new process gets the new database');
+  } finally {
+    restore();
+  }
+});
+
+test('changing liveSchematic.backendExecutable kills the old backend and starts the new executable', async () => {
+  const otherExecutable = '/opt/live-schematic/bin/other-backend';
+  const spawn = createSpawn((child, call) => child.listening(call.index === 0 ? FIRST_PORT : SECOND_PORT));
+  const { fake, spawn: spawned, server, restore } = extensionWith({ spawn });
+  try {
+    await within(fake.run(OPEN), 'the first openPreview did not settle');
+    await waitFor(() => server.calls.some((call) => call.url.includes(`:${FIRST_PORT}/`)), 'the first backend was never used');
+    fake.setSetting('backendExecutable', otherExecutable);
+    await waitFor(() => spawned.calls.length === 2, 'the backend was not restarted after liveSchematic.backendExecutable changed');
+    assert.equal(spawned.calls[0].child.killed, true, 'the process started with the old executable is killed');
+    assert.equal(spawned.calls[1].command, otherExecutable, 'the new process gets the new executable');
+    assert.deepEqual(spawned.calls[1].args, ['-f', FILELIST, DATABASE, '--port', '0'], 'the new process keeps the file list and database');
+    await waitFor(
+      () => server.calls.some((call) => call.url.startsWith(`http://127.0.0.1:${SECOND_PORT}/api/modules/top`)),
+      'the open preview did not reload against the new backend port',
+    );
   } finally {
     restore();
   }
@@ -477,6 +498,52 @@ test('a missing filelist is reported with its path and no process is started', a
   }
 });
 
+test('an unset filelist is reported and no process is started', async () => {
+  const spawn = createSpawn((child) => child.listening(FIRST_PORT));
+  const { fake, spawn: spawned, server, restore } = extensionWith({ spawn, settings: { filelist: '' } });
+  try {
+    await within(fake.run(OPEN), 'openPreview hung on an unset file list');
+    assert.equal(spawned.calls.length, 0, 'nothing is spawned without a file list');
+    assert.equal(fake.panels.length, 0, 'no preview is shown for a configuration that cannot work');
+    assert.equal(fake.errors.length, 1, 'the unset file list is reported to the user');
+    assert.match(fake.errors[0], /liveSchematic\.filelist is not set/);
+    assert.equal(server.calls.length, 0, 'no request is sent');
+  } finally {
+    restore();
+  }
+});
+
+test('an unset database is reported and no process is started', async () => {
+  const spawn = createSpawn((child) => child.listening(FIRST_PORT));
+  const { fake, spawn: spawned, server, restore } = extensionWith({ spawn, settings: { database: '' } });
+  try {
+    await within(fake.run(OPEN), 'openPreview hung on an unset database');
+    assert.equal(spawned.calls.length, 0, 'nothing is spawned without a database');
+    assert.equal(fake.panels.length, 0, 'no preview is shown for a configuration that cannot work');
+    assert.equal(fake.errors.length, 1, 'the unset database is reported to the user');
+    assert.match(fake.errors[0], /liveSchematic\.database is not set/);
+    assert.equal(server.calls.length, 0, 'no request is sent');
+  } finally {
+    restore();
+  }
+});
+
+test('a missing executable path is reported with its path and no process is started', async () => {
+  const spawn = createSpawn((child) => child.listening(FIRST_PORT));
+  const { fake, spawn: spawned, server, restore } = extensionWith({ spawn, exists: (candidate) => candidate !== EXECUTABLE });
+  try {
+    await within(fake.run(OPEN), 'openPreview hung on a missing executable');
+    assert.equal(spawned.calls.length, 0, 'nothing is spawned before the executable is validated');
+    assert.equal(fake.panels.length, 0, 'no preview is shown for a configuration that cannot work');
+    assert.equal(fake.errors.length, 1, 'the missing executable is reported to the user');
+    assert.ok(fake.errors[0].includes(EXECUTABLE), `the message names the missing executable: ${fake.errors[0]}`);
+    assert.match(fake.errors[0], /does not exist/);
+    assert.equal(server.calls.length, 0, 'no request is sent');
+  } finally {
+    restore();
+  }
+});
+
 test('a missing database directory is reported with its path and no process is started', async () => {
   const spawn = createSpawn((child) => child.listening(FIRST_PORT));
   const { fake, spawn: spawned, restore } = extensionWith({ spawn, exists: (candidate) => candidate !== DATABASE_DIR });
@@ -531,9 +598,9 @@ test('deactivate while the backend is still starting kills the child it spawned'
   }
 });
 
-// ---- the unchanged path --------------------------------------------------
+// ---- no external URL fallback ---------------------------------------------
 
-test('without backendExecutable the extension keeps the configured backendUrl and spawns nothing', async () => {
+test('without backendExecutable the removed backendUrl is not used and the missing setting is reported', async () => {
   const spawn = createSpawn((child) => child.listening(FIRST_PORT));
   const { fake, spawn: spawned, server, restore } = extensionWith({
     spawn,
@@ -542,8 +609,10 @@ test('without backendExecutable the extension keeps the configured backendUrl an
   try {
     await within(fake.run(OPEN), 'openPreview did not settle');
     assert.equal(spawned.calls.length, 0, 'no process is spawned when no executable is configured');
-    assert.equal(fake.errors.length, 0, `the command must not fail: ${fake.errors.join(' | ')}`);
-    assert.equal(server.calls[0].url, 'http://example.test:7777/api/modules/top', 'the configured backendUrl is still the base of every request');
+    assert.equal(fake.panels.length, 0, 'no preview is shown for an incomplete configuration');
+    assert.equal(fake.errors.length, 1, 'the missing executable is reported to the user');
+    assert.match(fake.errors[0], /liveSchematic\.backendExecutable is not set/);
+    assert.equal(server.calls.length, 0, 'no request is sent to the removed backendUrl setting');
   } finally {
     restore();
   }

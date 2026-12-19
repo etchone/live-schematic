@@ -12,6 +12,11 @@
 //                                [--keep] [--vsix <file>] [--module demo]
 //                                [--frontend <dir>] [--assets <dir>]
 //
+// The extension starts the backend itself from
+// liveSchematic.backendExecutable, liveSchematic.filelist and
+// liveSchematic.database, on an ephemeral port it reports on stdout and only it
+// knows. The harness's own backend serves only the expected values.
+//
 // It asserts, in the live webview, the things the unit tests cannot:
 // packaging fidelity (every shipped file is byte-identical to frontend/),
 // grid, module ports, orthogonal wires with arrows at consumers, no two nets
@@ -201,8 +206,8 @@ function verifyPackage(vsix) {
 
 // ---- 2. backend -----------------------------------------------------------
 
-async function startBackend(project) {
-    const child = spawn(BACKEND, ['-f', 'project.f', 'project.db', '--port', '0'], {
+async function startBackend(project, { filelist = 'ref.f', database = 'ref.db' } = {}) {
+    const child = spawn(BACKEND, ['-f', filelist, database, '--port', '0'], {
         cwd: project,
         stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -221,6 +226,83 @@ async function api(base, target) {
     const response = await fetch(base + target, { signal: AbortSignal.timeout(5000) });
     const text = await response.text();
     return { status: response.status, body: text.trim() === '' ? null : JSON.parse(text) };
+}
+
+// node:sqlite reads the file the extension's backend owns without going through
+// the extension's port, which is the whole point: the page cannot report it,
+// and a second connection would be another writer. Read-only, because a check
+// must not be able to change what it checks.
+let sqlite = null;
+try { sqlite = require('node:sqlite'); } catch { /* the run reads a database */ }
+
+function readDatabase(file, statement, parameters = []) {
+    assert.ok(sqlite, 'this acceptance needs node:sqlite, which this Node.js does not have');
+    const db = new sqlite.DatabaseSync(file, { readOnly: true });
+    try {
+        db.exec('PRAGMA busy_timeout = 5000');
+        return db.prepare(statement).all(...parameters).map((row) => ({ ...row }));
+    } finally {
+        db.close();
+    }
+}
+
+// Every live process whose command line names one of these paths. That is how a
+// backend the extension started is found without knowing its port or its pid.
+// The harness's own node process is skipped: its arguments can name the same
+// paths without it being a backend.
+function processesMentioning(...markers) {
+    const ps = spawnSync('ps', ['-eww', '-o', 'pid=,args='], { encoding: 'utf8' });
+    assert.equal(ps.status, 0, ps.stderr);
+    const found = [];
+    for (const line of ps.stdout.split('\n')) {
+        const text = line.trim();
+        if (!text) continue;
+        const [pid, ...rest] = text.split(/\s+/);
+        if (Number(pid) === process.pid) continue;
+        const args = rest.join(' ');
+        if (markers.some((marker) => args.includes(marker))) found.push({ pid: Number(pid), args });
+    }
+    return found;
+}
+
+// Actual backend processes, not every shell whose command line quotes one: the
+// executable has to be argv[0], which is also what the hosted assertion checks.
+function backendProcesses() {
+    return processesMentioning(BACKEND).filter((process_) => process_.args.split(/\s+/)[0] === BACKEND);
+}
+
+// The layout document the extension's own backend stored for the module
+// variant, read from its database file. The row is keyed by (name, canonical
+// parameters text), which is the backend's own rule, not the preview's.
+function readLayoutDocument(database) {
+    const rows = readDatabase(database,
+        'SELECT layout_json FROM module_layouts WHERE module_name = ?1 AND parameters = ?2', [MODULE, '{}']);
+    if (!rows.length) return null;
+    const value = JSON.parse(rows[0].layout_json);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+}
+
+// Where a process runs, so a hosted backend can be proved to have been started
+// in the file list's directory (relative v-list entries resolve from there).
+function workingDirectory(pid) {
+    try { return fs.readlinkSync(`/proc/${pid}/cwd`); } catch { return null; }
+}
+
+// What the hosted backend left behind: the configured database, its process,
+// and the layouts it accepted. A hosted failure is usually visible here first.
+function hostedReport(hosted, children = []) {
+    const report = { executable: BACKEND, filelist: hosted.filelist, database: hosted.database };
+    report.databaseExists = fs.existsSync(hosted.database);
+    if (report.databaseExists) {
+        try {
+            report.layouts = readDatabase(hosted.database, 'SELECT module_name, parameters, layout_json FROM module_layouts');
+        } catch (error) {
+            report.layoutsError = error.message;
+        }
+    }
+    report.processes = backendProcesses();
+    if (children.length) report.started = children;
+    return report;
 }
 
 // ---- 3. editor ------------------------------------------------------------
@@ -332,6 +414,7 @@ async function diagnose(context, error) {
             });
         }
         report.extensionHostLog = extensionHostLog(context.scratch);
+        if (context.hosted) report.hosted = hostedReport(context.hosted, context.hosted.children);
     } catch (failure) {
         report.diagnosisFailed = String(failure && failure.message);
     }
@@ -488,10 +571,20 @@ async function main() {
     fs.writeFileSync(path.join(project, 'demo.sv'), RTL);
     fs.writeFileSync(path.join(project, 'not_a_real_module.sv'), 'module other(input logic a);\nendmodule\n');
     fs.writeFileSync(path.join(project, 'project.f'), 'demo.sv\nnot_a_real_module.sv\n');
+    fs.writeFileSync(path.join(project, 'ref.f'), 'demo.sv\nnot_a_real_module.sv\n');
     const rtl = path.join(project, 'demo.sv');
 
+    // The extension's own process. Its port, its pid and its database are only
+    // known to the extension, so everything about it is proved from the file
+    // list and database paths it was configured with.
+    const hosted = { filelist: path.join(project, 'project.f'), database: path.join(project, 'hosted.db') };
+    // The harness's backend only supplies the expected graph from the same RTL,
+    // on its own file list and database so no two backends ever share one
+    // SQLite file.
+    const reference = { filelist: 'ref.f', database: 'ref.db' };
+
     let backend;
-    let context = { scratch: null, errors: [], consoleErrors: [] };
+    let context = { scratch: null, errors: [], consoleErrors: [], hosted };
     let failure = null;
     try {
         step(`package frontend/ (${LABEL})`);
@@ -502,9 +595,14 @@ async function main() {
         note(vsix);
         verifyPackage(vsix);
 
-        step('start the real backend');
-        backend = await startBackend(project);
-        note(backend.base);
+        step('start the reference backend (expected values only)');
+        backend = await startBackend(project, reference);
+        note(`${backend.base} on ${path.join(project, reference.database)}`);
+
+        // A leftover from an earlier run would make "the extension created it"
+        // and "the extension stopped it" pass for the wrong reason.
+        assert.ok(!fs.existsSync(hosted.database), `a stale ${hosted.database} exists before the run`);
+        assert.deepEqual(processesMentioning(hosted.database), [], 'a backend for this run is already running');
         const graphStatus = await api(backend.base, `/api/modules/${MODULE}`);
         const graph = graphStatus.body;
         assert.equal(graphStatus.status, 200, 'the module graph is not available');
@@ -526,8 +624,17 @@ async function main() {
             prepare({ portable, env }) {
                 const folder = path.join(portable, 'user-data/User');
                 fs.mkdirSync(folder, { recursive: true });
+                // The extension starts its own backend from these three settings.
+                // The harness's backend serves only the expected values; a
+                // regression that used another address would have no server to
+                // reach and the preview would never become ready.
+                const target = {
+                    'liveSchematic.backendExecutable': BACKEND,
+                    'liveSchematic.filelist': hosted.filelist,
+                    'liveSchematic.database': hosted.database,
+                };
                 fs.writeFileSync(path.join(folder, 'settings.json'), JSON.stringify({
-                    'liveSchematic.backendUrl': backend.base,
+                    ...target,
                     'liveSchematic.requestTimeoutMs': 8000,
                     'workbench.enableExperiments': false,
                     'workbench.startupEditor': 'none',
@@ -556,7 +663,7 @@ async function main() {
             // Playwright window cannot describe what it was showing.
             async test(window, editorContext) {
               try {
-                context = { ...editorContext, window, errors: [], consoleErrors: [] };
+                context = { ...editorContext, window, errors: [], consoleErrors: [], hosted: { ...hosted, children: [] } };
                 // The listeners are attached by withEditor before the test; keep
                 // the same arrays so diagnose() sees everything.
                 // Only the preview page counts: a VS Code shell or bundled
@@ -638,6 +745,31 @@ async function main() {
                 await app.locator('[data-key="instance:g[0].u"]').waitFor({ timeout: 30000 });
                 await until('the page to reach the ready state', async () => (await app.locator('body').getAttribute('data-state')) === 'ready');
                 note(await textOf(app, '#status'));
+
+                step('the extension started its own backend from the configured settings');
+                let started = [];
+                const appeared = await until('the hosted backend to appear', () => {
+                    started = processesMentioning(hosted.database);
+                    return started.length ? started : null;
+                }, { timeout: 8000, interval: 200 }).then(() => null, (error) => error);
+                if (appeared) {
+                    assert.fail(`the preview is ready but no backend was started with ${hosted.database}; running backends: ${JSON.stringify(backendProcesses())}`);
+                }
+                assert.equal(started.length, 1, `expected one hosted backend, found ${JSON.stringify(started)}`);
+                const commandLine = started[0].args;
+                const parts = commandLine.split(/\s+/);
+                assert.equal(parts[0], BACKEND, `the backend runs from ${parts[0]}, not the configured executable`);
+                assert.deepEqual(parts.slice(1, 5), ['-f', hosted.filelist, hosted.database, '--port'], `unexpected hosted command line: ${commandLine}`);
+                assert.equal(parts[5], '0', `the hosted backend was not given an ephemeral port: ${commandLine}`);
+                const cwd = workingDirectory(started[0].pid);
+                assert.equal(fs.realpathSync(cwd), fs.realpathSync(project), `the hosted backend runs in ${cwd}, not the file list's directory`);
+                assert.ok(fs.existsSync(hosted.database), `the hosted backend did not create ${hosted.database}`);
+                const declared = readDatabase(hosted.database, 'SELECT name, is_default FROM modules ORDER BY name');
+                assert.deepEqual(declared, readDatabase(path.join(project, reference.database), 'SELECT name, is_default FROM modules ORDER BY name'),
+                    'the hosted backend analysed different modules than the same file list does');
+                assert.deepEqual(readDatabase(hosted.database, 'SELECT COUNT(*) AS rows FROM module_layouts'), [{ rows: 0 }], 'the hosted database already holds a layout');
+                note(`hosted backend pid ${started[0].pid}, modules: ${declared.map((row) => row.name).join(', ')}`);
+                context.hosted.children = started;
 
                 step('grid, ports, wires and arrows');
                 assert.equal(await app.locator('pattern#grid-minor').count(), 1, 'one minor grid pattern');
@@ -806,10 +938,19 @@ async function main() {
                 assert.notEqual(after, before, 'the drag did not move the symbol');
                 const [, x, y] = /translate\((-?[\d.]+) (-?[\d.]+)\)/.exec(after);
                 assert.match(saved, new RegExp(`Saved instance:g\\[0\\]\\.u at ${Number(x)}, ${Number(y)}\\.`));
-                const stored = (await api(backend.base, `/api/modules/${MODULE}/layout`)).body;
+                const stored = readLayoutDocument(hosted.database);
+                if (!stored) {
+                    const rows = readDatabase(hosted.database, 'SELECT module_name, parameters FROM module_layouts');
+                    assert.fail(`the extension's own backend stored no layout for ${MODULE}={}; ${path.basename(hosted.database)} holds ${JSON.stringify(rows)}, and the reference backend holds ${JSON.stringify((await api(backend.base, `/api/modules/${MODULE}/layout`)).body)}`);
+                }
                 assert.ok(stored && stored['liveSchematic.preview'], `no layout document was stored: ${JSON.stringify(stored)}`);
                 assert.equal(stored['liveSchematic.preview'].version, 1);
                 assert.deepEqual(stored['liveSchematic.preview'].nodes['instance:g[0].u'], { x: Number(x), y: Number(y) });
+                // Only the extension's own database was allowed to receive the
+                // save, not the reference backend that shares the same RTL.
+                assert.equal((await api(backend.base, `/api/modules/${MODULE}/layout`)).body, null,
+                    'the drag was saved through the reference backend, not the one the extension started');
+                note(`layout read back from ${path.basename(hosted.database)}`);
                 note(`transform ${before} -> ${after}, layout stored ${JSON.stringify(stored['liveSchematic.preview'].nodes['instance:g[0].u'])}`);
                 await window.screenshot({ path: path.join(SCREENS, '01-dragged.png') });
                 await app.locator('body').screenshot({ path: path.join(SCREENS, '01-dragged-page.png') });
@@ -906,6 +1047,17 @@ async function main() {
         await sleep(500);
         const alive = backend.child.exitCode === null ? 'running' : 'exited';
         assert.equal(alive, 'running', 'the backend should still be serving before it is stopped');
+        // Closing the editor runs the extension's deactivate, which stops the
+        // process it started. The harness never held its pid, so it looks for a
+        // live process whose command line names the configured database.
+        let leftover = [];
+        const gone = await until('the hosted backend to exit with the editor', () => {
+            leftover = processesMentioning(hosted.database);
+            return leftover.length === 0;
+        }, { timeout: 15000, interval: 250 }).then(() => null, (error) => error);
+        assert.ok(gone === null, `the backend the extension started outlived the editor: ${JSON.stringify(leftover)} (${gone?.message})`);
+        note(`the extension stopped the backend it started; ${path.basename(hosted.database)} kept`);
+        assert.ok(fs.existsSync(hosted.database), 'the hosted database disappeared with the process');
         note('the editor and display were closed by the harness');
 
         console.log(`\nVERIFIED (${LABEL}) in ${((Date.now() - started) / 1000).toFixed(1)}s`);
@@ -919,8 +1071,16 @@ async function main() {
         report.label = LABEL;
         report.steps = steps;
         report.screens = SCREENS;
+        report.hosted = report.hosted ?? hostedReport(hosted, context.hosted?.children);
         fs.writeFileSync(path.join(SCREENS, 'failure.json'), JSON.stringify(report, null, 2));
         console.error(`\nFAILED (${LABEL}): ${error.message}`);
+        // The most common reason a page never becomes ready is that no backend
+        // was started at all, so say whether one was, before the rest.
+        if (report.hosted) {
+            const started = report.hosted.processes.map((process_) => process_.args).join(' | ') || 'none';
+            console.error(`hosted backend: ${report.hosted.databaseExists ? 'database created' : 'database NOT created'}; running: ${started}`);
+            if (report.hosted.layouts) console.error(`hosted layouts: ${JSON.stringify(report.hosted.layouts)}`);
+        }
         console.error(`diagnostics: ${path.join(SCREENS, 'failure.json')}`);
         if (report.extensionHostLog) console.error(`extension host log: ${report.extensionHostLog.file}\n${report.extensionHostLog.tail.split('\n').slice(-12).join('\n')}`);
         process.exitCode = 1;

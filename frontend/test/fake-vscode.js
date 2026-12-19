@@ -29,7 +29,6 @@ function createVscode(options = {}) {
   const opened = [];
   const panels = [];
   const config = {
-    backendUrl: 'http://127.0.0.1:8080',
     requestTimeoutMs: 8000,
     ...options.settings,
   };

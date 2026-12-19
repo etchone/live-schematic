@@ -16,9 +16,8 @@ cd frontend   # 脚本按自身位置解析仓库路径，从别处调用也可�
 # 第一次跑会准备全部资产（约 1.7 GB，需要网络）。
 node test/desktop/setup.cjs
 
-# 然后三选一（或都跑）：
+# 然后二选一（或都跑）：
 node test/desktop/verify-desktop.cjs --label desktop-$(date +%Y%m%d-%H%M)
-node test/desktop/verify-desktop.cjs --hosted --label hosted-$(date +%Y%m%d-%H%M)
 node test/desktop/verify-routes-local.cjs --label routes-$(date +%Y%m%d-%H%M)
 ```
 
@@ -31,17 +30,19 @@ node test/desktop/verify-routes-local.cjs --label routes-$(date +%Y%m%d-%H%M)
 （`backend/build/vscode-tooling/`、`backend/build/vscode-xvfb/`）里已有的资产
 会被直接 rename 过来，不重复下载。
 
-## 两种扩展使用方式，对应两种模式
+## 扩展使用方式
 
-| 命令 | 扩展怎么拿到后端 | 断言重点 |
-| --- | --- | --- |
-| `verify-desktop.cjs` | 脚本自己启动后端，写入 `liveSchematic.backendUrl` | 页面图形/连线/拖拽/刷新/错误面板/打包一致性 |
-| `verify-desktop.cjs --hosted` | 扩展用 `backendExecutable` + `filelist` + `database` 自己拉起后端（端口由扩展用 `--port 0` 决定） | 上面全部，外加：扩展确实创建了配置的 db、拖拽存进了扩展拉起的那个后端、扩展关闭后该进程被回收 |
-| `verify-routes-local.cjs` | 同默认模式，但额外断言“任意两条线不共线” | 首次渲染、拖拽保存后、刷新后三次检查 |
+扩展只用 `backendExecutable` + `filelist` + `database` 自己拉起后端，端口由
+扩展用 `--port 0` 决定。
 
-`--hosted` 模式下脚本无法预知扩展拿到的端口，所以它另起一个后端（`ref.f` /
-`ref.db`）只用于取期望值；被测后端用 `project.f` / `hosted.db`，两个 db 分开，
-避免 SQLite 写锁互相干扰。
+| 命令 | 断言重点 |
+| --- | --- |
+| `verify-desktop.cjs` | 页面图形/连线/拖拽/刷新/错误面板/打包一致性；扩展确实用配置启动后端、创建 db，拖拽存进扩展拉起的那一个，扩展关闭后该进程被回收 |
+| `verify-routes-local.cjs` | 同 `verify-desktop.cjs`，但额外断言“任意两条线不共线”（首次渲染、拖拽保存后、刷新后三次检查） |
+
+脚本无法预知扩展拿到的端口，所以它另起一个后端（`ref.f` / `ref.db`）只用于取
+期望值；被测后端用 `project.f` / `hosted.db`，两个 db 分开，避免 SQLite 写锁
+互相干扰。
 
 ## 资产表（全部由 `setup.cjs` 重建，全部被 .gitignore 忽略）
 
@@ -116,8 +117,8 @@ pgrep -af 'live-schematic-backend|Xvfb-local'
 4. 每一步缺失都会明确说是哪个文件、期望的版本/摘要，而不是最后才报一句
    “assets 缺失”。
 
-`setup.cjs` 结束后会打印后端是否存在、Node 版本是否够 `--hosted` 用
-（`node:sqlite` 需要 Node 22.5+），以及三条可复制的验收命令。
+`setup.cjs` 结束后会打印后端是否存在、Node 版本是否够用（`node:sqlite` 需要
+Node 22.5+），以及可复制的验收命令。
 
 ## 与 `npm test` 的关系
 
@@ -128,6 +129,6 @@ pgrep -af 'live-schematic-backend|Xvfb-local'
 ## 前置条件
 
 - Linux x64。脚本用私有 Xvfb 显示，不需要桌面环境，也不需要 `xvfb` 装进系统。
-- Node 22.5+（`--hosted` 用 `node:sqlite` 只读校验数据库）。
+- Node 22.5+（用 `node:sqlite` 只读校验数据库）。
 - `unzip`、`tar`、`curl` 或 `wget`；重建 Xvfb 资产需要 `dpkg-deb`。
 - 一个可用的后端二进制（见 `--backend`）。

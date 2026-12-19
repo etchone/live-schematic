@@ -56,11 +56,6 @@
     "configuration": {
       "title": "Live Schematic",
       "properties": {
-        "liveSchematic.backendUrl": {
-          "type": "string",
-          "default": "http://127.0.0.1:8080",
-          "description": "Base URL of the Live Schematic backend. The extension host makes every request; the preview page has no network access of its own. Ignored when liveSchematic.backendExecutable is set."
-        },
         "liveSchematic.requestTimeoutMs": {
           "type": "integer",
           "default": 8000,
@@ -71,19 +66,19 @@
           "type": "string",
           "default": "",
           "scope": "application",
-          "description": "Path of the live-schematic-backend executable. When set, the extension starts it on first use and stops it when the extension shuts down, on an ephemeral port. When empty, the extension uses liveSchematic.backendUrl and starts nothing."
+          "description": "Path of the live-schematic-backend executable. Required. The extension starts it on first use, on an ephemeral port, and stops it when the extension shuts down. Relative paths resolve against the first workspace folder."
         },
         "liveSchematic.filelist": {
           "type": "string",
           "default": "",
           "scope": "window",
-          "description": "Path of this workspace's v list file (-f). Required when liveSchematic.backendExecutable is set; relative paths in it resolve from the file's own directory. Changing it restarts the backend."
+          "description": "Path of this workspace's v list file (-f). Required; relative paths in it resolve from the file's own directory. Changing it restarts the backend."
         },
         "liveSchematic.database": {
           "type": "string",
           "default": "",
           "scope": "window",
-          "description": "Path of this workspace's SQLite database. Required when liveSchematic.backendExecutable is set; the file is created if it does not exist. Changing it restarts the backend."
+          "description": "Path of this workspace's SQLite database. Required; the file is created if it does not exist. Changing it restarts the backend."
         }
       }
     }

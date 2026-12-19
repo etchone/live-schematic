@@ -1,9 +1,9 @@
 'use strict';
 
-// The backend process this extension hosts. When liveSchematic.backendExecutable
-// is set, the extension starts it on first use, one process per window, and
-// replaces it when its file list or database changes: the backend binds both
-// when it is constructed, so they cannot be switched in place.
+// The backend process this extension hosts. The extension starts it on first
+// use, one process per window, and replaces it when its executable, file list
+// or database changes: the backend binds them when it is constructed, so they
+// cannot be switched in place.
 //
 // The port is the one the process reports on stdout (`Listening on
 // 127.0.0.1:<port>`), so two windows never collide. Nothing here touches
@@ -101,12 +101,8 @@ function createHost({ spawn = spawnProcess, exists = fs.existsSync, startupTimeo
   }
 
   // The base URL for these settings: the hosted process, started if it is not
-  // running yet, or liveSchematic.backendUrl when nothing is hosted.
+  // running yet.
   async function url(settings) {
-    if (!settings.executable) {
-      stop();
-      return settings.baseUrl;
-    }
     const problem = problemOf(settings);
     if (problem) {
       stop();
@@ -120,11 +116,13 @@ function createHost({ spawn = spawnProcess, exists = fs.existsSync, startupTimeo
   }
 
   // What stops this configuration from starting a backend, if anything. A
-  // missing file list is the user's mistake to see; SQLite creates the database
+  // missing path is the user's mistake to see; SQLite creates the database
   // itself, so only its directory has to exist.
   function problemOf(settings) {
-    if (!settings.filelist) return 'liveSchematic.filelist is not set. It is required when liveSchematic.backendExecutable is set.';
-    if (!settings.database) return 'liveSchematic.database is not set. It is required when liveSchematic.backendExecutable is set.';
+    if (!settings.executable) return 'liveSchematic.backendExecutable is not set.';
+    if (!settings.filelist) return 'liveSchematic.filelist is not set.';
+    if (!settings.database) return 'liveSchematic.database is not set.';
+    if (!exists(settings.executable)) return `liveSchematic.backendExecutable does not exist: ${settings.executable}`;
     if (!exists(settings.filelist)) return `liveSchematic.filelist does not exist: ${settings.filelist}`;
     const directory = path.dirname(settings.database);
     if (!exists(directory)) return `The directory of liveSchematic.database does not exist: ${directory}`;

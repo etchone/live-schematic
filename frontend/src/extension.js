@@ -33,9 +33,8 @@ let current = null;
 // Set by activate: the extension's own subscriptions, so a panel's listeners are
 // released with the extension as well as with the panel.
 let subscriptions = [];
-// The backend this window hosts, when liveSchematic.backendExecutable is set.
-// One per window, so two workspaces never share a process, a file list or a
-// database.
+// The backend this window hosts. One per window, so two workspaces never share
+// a process, a file list or a database.
 let host = null;
 let backendOutput = null;
 
@@ -52,7 +51,6 @@ function absolutePath(value) {
 function configuration() {
   const config = vscode.workspace.getConfiguration('liveSchematic');
   return {
-    baseUrl: config.get('backendUrl', 'http://127.0.0.1:8080'),
     timeoutMs: config.get('requestTimeoutMs', 8000),
     executable: absolutePath(config.get('backendExecutable', '')),
     filelist: absolutePath(config.get('filelist', '')),
@@ -60,9 +58,8 @@ function configuration() {
   };
 }
 
-// A client for the backend the settings select: the hosted process, started if
-// it is not running, or liveSchematic.backendUrl. Starting can fail, and the
-// caller shows that message.
+// A client for the hosted backend selected by the settings, started if it is
+// not running. Starting can fail, and the caller shows that message.
 async function client() {
   const settings = configuration();
   const baseUrl = await host.url(settings);
@@ -297,8 +294,9 @@ function activate(context, dependencies = {}) {
     vscode.commands.registerCommand('liveSchematic.showBackendLog', () => backendOutput?.show()),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (!event.affectsConfiguration('liveSchematic')) return;
-      // A file list or database change replaces the process: the backend binds
-      // both when it starts, so it is restarted and the open previews reload.
+      // An executable, file list or database change replaces the process: the
+      // backend binds them when it starts, so it is restarted and the open
+      // previews reload.
       for (const entry of panels.values()) reload(entry.model);
     }),
   );

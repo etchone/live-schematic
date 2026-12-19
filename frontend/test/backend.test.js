@@ -54,8 +54,16 @@ test('URLs: a hierarchical instance name is one encoded segment', async () => {
 test('URLs: base URL normalization and module names', () => {
   assert.equal(normalizeBaseUrl(' http://127.0.0.1:8080/ '), 'http://127.0.0.1:8080');
   assert.equal(normalizeBaseUrl('https://host:9443/base/'), 'https://host:9443/base');
-  assert.throws(() => normalizeBaseUrl('127.0.0.1:8080'), /not a URL/);
-  assert.throws(() => normalizeBaseUrl('ftp://host'), /must be http or https/);
+  assert.throws(() => normalizeBaseUrl('127.0.0.1:8080'), (error) => {
+    assert.match(error.message, /not a URL/);
+    assert.doesNotMatch(error.message, /backendUrl/);
+    return true;
+  });
+  assert.throws(() => normalizeBaseUrl('ftp://host'), (error) => {
+    assert.match(error.message, /must be http or https/);
+    assert.doesNotMatch(error.message, /backendUrl/);
+    return true;
+  });
   assert.equal(modulePath('Aligner'), '/api/modules/Aligner');
   for (const bad of ['', 'a b', 'a/b', '../x', 'a?b', 'a#b', null, 42]) assert.throws(() => modulePath(bad), /not a module name/);
   assert.equal(variantQuery({}), '');
@@ -121,6 +129,7 @@ test('errors: an unreachable backend names the address and the cause', async () 
   await assert.rejects(backend.getGraph('leaf'), (error) => {
     assert.equal(error.status, 0);
     assert.match(error.message, /Cannot reach the Live Schematic backend at http:\/\/127\.0\.0\.1:8080 \(ECONNREFUSED\)/);
+    assert.doesNotMatch(error.message, /backendUrl/);
     assert.equal(error.url, 'http://127.0.0.1:8080/api/modules/leaf');
     return true;
   });

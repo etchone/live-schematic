@@ -414,11 +414,10 @@ function report() {
     say(`screens:   ${rel(path.join(ASSETS, 'screens'))} (written by each run)`);
     say(`backend:   ${rel(backend)} ${exists(backend, fs.constants.X_OK) ? 'found' : 'NOT found (pass --backend to the verify scripts)'}`);
     const [major, minor] = node.split('.').map(Number);
-    say(`node:      ${node}${major > 22 || (major === 22 && minor >= 5) ? '' : ' (too old: --hosted needs node:sqlite, use 22.5 or newer)'}`);
+    say(`node:      ${node}${major > 22 || (major === 22 && minor >= 5) ? '' : ' (too old: needs node:sqlite, use 22.5 or newer)'}`);
     say('');
     say('Ready. Run one of:');
     say(`  node test/desktop/verify-desktop.cjs --label desktop-$(date +%Y%m%d-%H%M)`);
-    say(`  node test/desktop/verify-desktop.cjs --hosted --label hosted-$(date +%Y%m%d-%H%M)`);
     say(`  node test/desktop/verify-routes-local.cjs --label routes-$(date +%Y%m%d-%H%M)`);
     if (PROXY) say(`  (downloads used ${PROXY})`);
 }

@@ -12,10 +12,40 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
+const { EventEmitter } = require('node:events');
+const { Readable } = require('node:stream');
 const { createVscode, loadExtension } = require('./fake-vscode');
 const { fixture } = require('./helpers');
 
-const GRAPHS = JSON.parse(JSON.stringify({}));
+const FIRST_PORT = 51337;
+const SECOND_PORT = 51338;
+const WORKSPACE = path.join('/tmp', 'live-schematic-extension-test');
+const FILELIST = path.join(WORKSPACE, 'rtl.f');
+const DATABASE = path.join(WORKSPACE, 'state', 'index.db');
+const EXECUTABLE = '/opt/live-schematic/bin/live-schematic-backend';
+
+// A backend child that reports a fixed port, so these tests exercise the
+// hosted path without a real executable or socket.
+function createSpawn(ports = [FIRST_PORT]) {
+  const calls = [];
+  const spawn = (command, args, options = {}) => {
+    const index = calls.length;
+    const child = new EventEmitter();
+    child.stdout = new Readable({ read() {} });
+    child.stderr = new Readable({ read() {} });
+    child.killed = false;
+    child.kill = () => {
+      child.killed = true;
+      return true;
+    };
+    calls.push({ command, args, options, child });
+    setImmediate(() => child.stdout.push(`Listening on 127.0.0.1:${ports[index] ?? ports.at(-1) ?? FIRST_PORT}\n`));
+    return child;
+  };
+  spawn.calls = calls;
+  return spawn;
+}
 
 // A backend that answers from the fixtures, keyed by module name. Every call is
 // recorded, so a test can say exactly what the host asked for.
@@ -55,20 +85,25 @@ function backend(graphs) {
 }
 
 function extensionOf(options = {}) {
-  const fake = createVscode({ inputValues: options.inputValues ?? ['top'] });
+  const fake = createVscode({
+    inputValues: options.inputValues ?? ['top'],
+    settings: { backendExecutable: EXECUTABLE, filelist: FILELIST, database: DATABASE, ...options.settings },
+  });
   const graphs = { top: fixture('top'), leaf: fixture('leaf') };
   const server = backend(graphs);
   const original = globalThis.fetch;
   globalThis.fetch = server.fetch;
+  const spawn = options.spawn ?? createSpawn();
   const extension = loadExtension(fake);
   const context = { subscriptions: [] };
-  extension.activate(context);
+  extension.activate(context, { spawn, exists: options.exists ?? (() => true) });
   return {
     fake,
     extension,
     context,
     graphs,
     server,
+    spawn,
     restore: () => {
       globalThis.fetch = original;
     },
@@ -218,7 +253,7 @@ test('Refresh rescans the project once, then reads the graph', async () => {
     const reloads = fresh.filter((call) => new URL(call.url).pathname === '/api/reload');
     assert.equal(reloads.length, 1, 'one project rescan per Refresh');
     assert.equal(reloads[0].method, 'POST');
-    assert.equal(reloads[0].url, 'http://127.0.0.1:8080/api/reload');
+    assert.equal(reloads[0].url, `http://127.0.0.1:${FIRST_PORT}/api/reload`);
     assert.equal(reloads[0].body, undefined, 'the rescan request has no body');
     const post = fresh.indexOf(reloads[0]);
     const graph = fresh.findIndex((call) => call.url.endsWith('/api/modules/top'));
@@ -232,18 +267,22 @@ test('Refresh rescans the project once, then reads the graph', async () => {
   }
 });
 
-test('changing the backend URL reloads the open preview against the new address', async () => {
-  const { fake, server, restore } = extensionOf();
+test('changing liveSchematic.backendExecutable reloads the open preview against the new process', async () => {
+  const otherExecutable = '/opt/live-schematic/bin/other-backend';
+  const spawn = createSpawn([FIRST_PORT, SECOND_PORT]);
+  const { fake, server, spawn: spawned, restore } = extensionOf({ spawn });
   try {
     await fake.run('liveSchematic.openPreview');
-    assert.ok(server.calls[0].url.startsWith('http://127.0.0.1:8080/api/modules/top'));
+    assert.ok(server.calls[0].url.startsWith(`http://127.0.0.1:${FIRST_PORT}/api/modules/top`));
     const before = server.calls.length;
-    fake.setSetting('backendUrl', 'http://example.test:9999');
-    // The reload runs on the microtask queue: wait for the new request rather
-    // than assuming it already happened.
-    for (let index = 0; index < 50 && server.calls.length === before; ++index) await new Promise((resolve) => setImmediate(resolve));
-    for (let index = 0; index < 50 && panelOf(fake).webview.posted.at(-1).type !== 'render'; ++index) await new Promise((resolve) => setImmediate(resolve));
-    assert.ok(server.calls.slice(before).some((call) => call.url.startsWith('http://example.test:9999/api/modules/top')), 'the open variant reloads against the new address');
+    fake.setSetting('backendExecutable', otherExecutable);
+    await waitFor(() => spawned.calls.length === 2, 'the backend was not restarted after liveSchematic.backendExecutable changed');
+    assert.equal(spawned.calls[0].child.killed, true, 'the process started with the old executable is killed');
+    assert.equal(spawned.calls[1].command, otherExecutable, 'the new process uses the new executable');
+    await waitFor(
+      () => server.calls.slice(before).some((call) => call.url.startsWith(`http://127.0.0.1:${SECOND_PORT}/api/modules/top`)),
+      'the open variant reloads against the new process',
+    );
     assert.equal(panelOf(fake).webview.posted.at(-1).type, 'render', 'the panel shows the reloaded graph');
     assert.equal(reloadRequests(server).length, 0, 'a settings change reads the current publication without rescanning');
   } finally {
@@ -368,6 +407,20 @@ test('a missing module is reported to the user and to the page', async () => {
     assert.equal(fake.errors.length, 1);
     assert.match(fake.errors[0], /nope.*not found/i);
     assert.equal(panelOf(fake).webview.posted.at(-1).type, 'error');
+  } finally {
+    restore();
+  }
+});
+
+test('opening a preview without backendExecutable reports the missing setting and creates no panel', async () => {
+  const { fake, server, spawn, restore } = extensionOf({ settings: { backendExecutable: '' } });
+  try {
+    await fake.run('liveSchematic.openPreview');
+    assert.equal(spawn.calls.length, 0, 'no process is spawned without an executable');
+    assert.equal(fake.panels.length, 0, 'no preview is shown for an incomplete configuration');
+    assert.equal(fake.errors.length, 1, 'the missing executable is reported to the user');
+    assert.match(fake.errors[0], /liveSchematic\.backendExecutable is not set/);
+    assert.equal(server.calls.length, 0, 'no request is sent');
   } finally {
     restore();
   }

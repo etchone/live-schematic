@@ -26,10 +26,10 @@ function normalizeBaseUrl(text) {
   try {
     url = new URL(String(text ?? '').trim());
   } catch {
-    throw new BackendError(`liveSchematic.backendUrl is not a URL: ${JSON.stringify(text)}`);
+    throw new BackendError(`The Live Schematic backend URL is not a URL: ${JSON.stringify(text)}`);
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new BackendError(`liveSchematic.backendUrl must be http or https, got ${url.protocol}`);
+    throw new BackendError(`The Live Schematic backend URL must be http or https, got ${url.protocol}`);
   }
   return url.href.replace(/\/+$/, '');
 }
@@ -110,7 +110,7 @@ function createClient(options = {}) {
         throw new BackendError(`No answer from the backend within ${timeoutMs} ms (${url}).`, { url });
       }
       const code = error?.cause?.code ?? error?.code ?? error?.message ?? String(error);
-      throw new BackendError(`Cannot reach the Live Schematic backend at ${baseUrl} (${code}). Check liveSchematic.backendUrl and that the backend is running.`, { url });
+      throw new BackendError(`Cannot reach the Live Schematic backend at ${baseUrl} (${code}).`, { url });
     }
     let body = null;
     if (text.trim() !== '') {

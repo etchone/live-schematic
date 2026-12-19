@@ -7,7 +7,8 @@ ports, instances, function blocks, nets, clock domains and enables.
 ## Requirements
 
 - VS Code 1.85 or newer.
-- A running Live Schematic backend that has published the module.
+- The Live Schematic backend executable. The extension starts and stops it for
+  you; no separate server needs to be running.
 
 The extension has no runtime dependencies and no build step: `src/` and `media/`
 are plain CommonJS and plain browser scripts. Packaging needs `@vscode/vsce`
@@ -39,10 +40,7 @@ no network calls.
 
 ## Use
 
-1. Choose how the extension finds a backend.
-
-   **Let the extension run it** (recommended). Set the executable once, and a
-   file list and database per workspace:
+1. Configure the executable once, and a file list and database per workspace:
 
    ```json
    {
@@ -52,30 +50,18 @@ no network calls.
    }
    ```
 
-   The extension starts the backend on the first preview, on a port it picks
-   itself, and stops it when VS Code shuts down. Relative paths resolve against
-   the first workspace folder. A change to the file list or the database
-   restarts the backend, because it binds both when it starts.
-
-   **Connect to one you run yourself.** Leave `backendExecutable` empty and set
-   the address instead:
-
-   ```json
-   { "liveSchematic.backendUrl": "http://127.0.0.1:8080" }
-   ```
-
-   In that mode the extension starts nothing and only connects. Start the
-   backend yourself:
-
-   ```bash
-   live-schematic-backend -f <filelist>.f <database>.db --port 8080
-   ```
-
-   It prints `Listening on 127.0.0.1:<port>` once it is ready. Paths inside the
-   file list resolve from the backend's working directory, so start it from the
-   directory the list's entries are relative to.
+   All three settings are required. The extension starts the backend on the
+   first preview, on a port it picks itself, and stops it when VS Code shuts
+   down. Relative paths resolve against the first workspace folder. A change to
+   any of them restarts the backend, because it binds them when it starts. Paths
+   inside the file list resolve from the file list's own directory, which is
+   where the extension runs the backend. A missing setting or path is reported
+   with the setting name and the path it used, instead of opening an empty
+   preview.
 
    `liveSchematic.requestTimeoutMs` (default `8000`) bounds one request.
+   **Live Schematic: Show Backend Log** opens the backend's stdout and stderr
+   in the `Live Schematic Backend` output channel.
 
 2. Run **Live Schematic: Open Module Preview** from the command palette. In a
    SystemVerilog editor the module under the cursor is offered; otherwise type a
@@ -112,7 +98,7 @@ no network calls.
   key of the document through untouched. A document whose version it does not
   know — or one without that namespace — is shown with automatic positions,
   marked `foreign layout · read-only`, and never written back.
-- **A failed load is visible.** A missing module, an unreachable backend, a
+- **A failed load is visible.** A missing module, a backend that stopped, a
   timeout or a non-JSON answer shows a message with the URL, and **Retry**
   reloads. A page that loads after a failure still receives it.
 - **Instance pins come from the parent graph.** The endpoint rows of the module
@@ -147,13 +133,15 @@ name gets `#1`, `#2`. Entries for objects that no longer exist are left in place
 | `GET /api/modules/<module>/source` | The module definition range. |
 | `GET /api/modules/<module>/instances/<name>/source` | One instance's range. |
 
-The base URL is one setting; hierarchical instance names are one encoded path
-segment, so `g[0].u` never changes the route.
+The extension reads the base URL from the process it hosts; hierarchical
+instance names are one encoded path segment, so `g[0].u` never changes the
+route.
 
 ## Layout of the source
 
 ```
 src/extension.js   commands, panels, source jumps — the only file that knows `vscode`
+src/process.js     the hosted backend: spawn, readiness, restart and shutdown
 src/preview.js     what to request and in which order; the page's messages
 src/backend.js     HTTP: URLs, variants, timeouts, error messages
 src/layout.js      the preview's part of an opaque layout document
@@ -188,8 +176,8 @@ are downloaded on demand rather than committed:
 cd frontend
 node test/desktop/setup.cjs                  # once per machine, idempotent
 node test/desktop/verify-desktop.cjs --label desktop-$(date +%Y%m%d-%H%M)
-node test/desktop/verify-desktop.cjs --hosted --label hosted-$(date +%Y%m%d-%H%M)
+node test/desktop/verify-routes-local.cjs --label routes-$(date +%Y%m%d-%H%M)
 ```
 
-See `test/desktop/README.md` for the two modes, the asset table and the offline
-story.
+See `test/desktop/README.md` for the hosted mode, the asset table and the
+offline story.
