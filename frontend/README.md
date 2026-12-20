@@ -75,12 +75,14 @@ no network calls.
    - orthogonal wires with an arrowhead at each consumer, thick for buses and
      warning-coloured for a net with several drivers;
    - a coloured bar per clock domain (edge, clock, reset and reset kind in the
-     legend) and an `EN` badge for enables, which are never drawn as wires.
+     box tooltip and inspector) and an `EN` badge for enables, which are never
+     drawn as wires.
 4. Drag a box to move it. The position is saved in that module variant's layout
    document, so it survives **Refresh** and reopening. Refresh reloads the root
    and nested file lists before reading the graph, so saved `-I`/`-D` changes
-   take effect without restarting the backend. Drags snap to a 10 px grid, and
-   the eight-square outline shows the selection.
+   take effect without restarting the backend. Drags snap to the drawing grid,
+   the eight-square outline shows the selection, and starting a drag never
+   opens the inspector or selects text.
 5. Double-click a port row, instance, function block or wire, or select it and
    press **Go to source** in the inspector (or run
    **Live Schematic: Go to Source**), to jump to its RTL declaration or to one
@@ -110,11 +112,17 @@ no network calls.
 - **Unknown vocabulary is drawn, not dropped.** A direction, role, edge or domain
   the preview does not recognise is still shown as an object and listed in the
   notice bar.
-- **Labels stay compact.** Port rows have no visible `in`/`out` tag; direction
-  comes from left/right placement, the inspector and the accessible label. A
-  block subtitle is only its RTL line; the domain is the colour bar, legend,
-  inspector and tooltip. Each symbol and port row has one tooltip, merging any
+- **Labels stay compact.** There is no legend or ready summary; the status line
+  appears only for loading, save feedback or errors, and the layout badge only
+  for a foreign read-only document. Port rows have no visible `in`/`out` tag;
+  direction comes from left/right placement, the inspector and the accessible
+  label. Function blocks have no subtitle; an instance shows its target module
+  and instance name. The clock domain is the colour bar, tooltip, inspector and
+  accessible label. Each symbol and port row has one tooltip, merging any
   truncated full name with the full clock-domain label.
+- **The inspector overlays the canvas.** Selecting an object opens it on the
+  right without resizing or moving the drawing. Dragging leaves the selection
+  and inspector unchanged, and text selection is disabled over the canvas.
 
 ## Layout document
 

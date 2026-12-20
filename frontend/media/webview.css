@@ -16,8 +16,7 @@ body {
   --chrome: var(--vscode-sideBar-background, var(--vscode-editor-background));
   --shape: var(--vscode-editorWidget-background, var(--vscode-editor-background));
 }
-body[data-state="error"] main,
-body[data-state="error"] #legend { display: none; }
+body[data-state="error"] main { display: none; }
 
 header {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
@@ -40,11 +39,18 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 #error h2 { margin: 0 0 6px; font-size: 1em; color: var(--vscode-errorForeground); }
 #error code { font-family: var(--vscode-editor-font-family); word-break: break-all; color: var(--vscode-descriptionForeground); }
 
-main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
-main[data-inspector="open"] { grid-template-columns: minmax(0, 1fr) 300px; }
-#canvas-wrap { overflow: auto; min-width: 0; background: var(--vscode-editor-background); }
+main { position: relative; flex: 1; display: flex; min-height: 0; }
+#canvas-wrap {
+  flex: 1; overflow: auto; min-width: 0; background: var(--vscode-editor-background);
+  user-select: none; -webkit-user-select: none;
+}
+#canvas-wrap text { user-select: none; -webkit-user-select: none; }
 #diagram { display: block; }
-aside { overflow: auto; padding: 10px 12px; border-left: 1px solid var(--border); background: var(--chrome); }
+aside {
+  position: absolute; top: 0; right: 0; bottom: 0; width: 300px; z-index: 1;
+  overflow: auto; padding: 10px 12px; border-left: 1px solid var(--border);
+  background: var(--chrome); box-shadow: -8px 0 18px color-mix(in srgb, black 25%, transparent);
+}
 aside h2 { margin: 0 0 6px; font-size: .95em; }
 aside dl { margin: 0 0 12px; }
 aside .pair { display: grid; grid-template-columns: 92px 1fr; gap: 2px 8px; font-size: .9em; }
@@ -52,14 +58,8 @@ aside dt { color: var(--vscode-descriptionForeground); }
 aside dd { margin: 0; word-break: break-word; }
 aside ul { margin: 0 0 12px; padding-left: 18px; font-size: .9em; font-family: var(--vscode-editor-font-family); }
 
-#legend { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 4px 12px; border-top: 1px solid var(--border); background: var(--chrome); font-size: .85em; color: var(--vscode-descriptionForeground); }
-#legend .item { display: inline-flex; align-items: center; gap: 5px; }
-#legend .swatch { width: 11px; height: 11px; border-radius: 2px; border: 1px solid var(--border); }
-#legend .swatch.plain { border-style: dashed; }
-#legend .line { display: inline-block; width: 22px; border-top: 1px solid currentColor; }
-#legend .line.thick { border-top-width: 3px; }
-#legend .line.arrow { border-top-style: dashed; }
 #status { padding: 3px 12px; border-top: 1px solid var(--border); min-height: 1.7em; font-size: .85em; color: var(--vscode-descriptionForeground); background: var(--chrome); }
+#status:empty { display: none; }
 
 /* ---- canvas ---------------------------------------------------------- */
 svg .grid-minor { fill: none; stroke: var(--vscode-editorIndentGuide-background1, color-mix(in srgb, currentColor 8%, transparent)); stroke-width: 1; }
@@ -73,7 +73,6 @@ svg .grid-major { fill: none; stroke: var(--vscode-editorIndentGuide-background1
 .symbol .sub { fill: var(--vscode-descriptionForeground); font-size: 10.5px; }
 .symbol .pin-label { fill: var(--vscode-editor-foreground); font-size: 10.5px; }
 .symbol .pin-control { fill: var(--domain, var(--vscode-descriptionForeground)); font-size: 10.5px; font-style: italic; }
-.symbol .flag { fill: var(--vscode-editorWarning-foreground); font-size: 10px; }
 .symbol .port-dot { fill: var(--vscode-editor-background); stroke: var(--vscode-panel-border, currentColor); stroke-width: 1; }
 .symbol .port-dot.control { fill: var(--domain, currentColor); }
 .symbol .badge rect { fill: var(--vscode-badge-background); }

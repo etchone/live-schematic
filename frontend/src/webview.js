@@ -67,7 +67,6 @@ function document(csp, style, scene, ui, options) {
     <button id="inspect-source" type="button">Go to source</button>
   </aside>
 </main>
-<div id="legend" role="list" aria-label="Legend"></div>
 <div id="status" role="status"></div>
 <script nonce="${escapeHtml(nonce)}" src="${escapeHtml(scene)}"></script>
 <script nonce="${escapeHtml(nonce)}" src="${escapeHtml(ui)}"></script>

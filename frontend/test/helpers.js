@@ -118,8 +118,11 @@ class Element {
     this.listeners.get(type).push(listener);
   }
   dispatch(type, event) {
-    const target = { ...event, target: event?.target ?? this, preventDefault: () => {}, stopPropagation: () => {} };
+    const target = { ...event, target: event?.target ?? this, defaultPrevented: false, propagationStopped: false };
+    target.preventDefault = () => { target.defaultPrevented = true; };
+    target.stopPropagation = () => { target.propagationStopped = true; };
     for (const listener of this.listeners.get(type) ?? []) listener(target);
+    return target;
   }
   querySelector(selector) {
     const found = this.querySelectorAll(selector);

@@ -12,6 +12,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs');
 const { createPage, fixture } = require('./helpers');
 const { documentFor } = require('../src/webview');
 
@@ -126,9 +127,11 @@ test('the page loads and asks the host for the first render', () => {
 test('the generated document carries the scripts, styles and CSP the page needs', () => {
   const { document } = page();
   assert.match(document.html, /<svg id="diagram"/);
-  for (const id of ['title', 'variant', 'layout-state', 'refresh', 'notice', 'error', 'error-message', 'error-url', 'retry', 'main', 'canvas-wrap', 'inspector', 'legend', 'status']) {
+  for (const id of ['title', 'variant', 'layout-state', 'refresh', 'notice', 'error', 'error-message', 'error-url', 'retry', 'main', 'canvas-wrap', 'inspector', 'status']) {
     assert.match(document.html, new RegExp(`id="${id}"`), `#${id} is part of the page`);
   }
+  assert.doesNotMatch(document.html, /id="legend"/, 'the page has no legend element');
+  assert.doesNotMatch(document.html, /aria-label="Legend"/, 'the page has no legend label');
   // The scripts are the packaged ones under a nonce; there is no inline code
   // beyond the bootstrap, and no connect-src, because the page never fetches.
   assert.match(document.html, /<script nonce="[^"]+" src="[^"]*media\/scene\.js"><\/script>/);
@@ -146,6 +149,8 @@ test('a render draws the grid, the symbols, the ports and the arrows', () => {
   const diagram = app.$('diagram');
   assert.equal(app.document.body.getAttribute('data-state'), 'ready');
   assert.equal(app.$('title').textContent, 'top');
+  assert.equal(app.$('status').textContent, '', 'a finished render leaves the status line empty');
+  assert.equal(app.$('layout-state').hidden, true, 'the layout badge stays hidden for a normal layout');
   // Grid: one minor pattern inside the canvas.
   assert.equal(all(diagram).filter((element) => element.getAttribute('class') === 'grid-minor').length, 1);
   const minor = all(diagram).find((element) => element.getAttribute('id') === 'grid-minor');
@@ -179,18 +184,18 @@ test('a render draws the grid, the symbols, the ports and the arrows', () => {
   assert.ok(all(diagram).filter((element) => element.getAttribute('class') === 'arrow').length >= 1);
 });
 
-test('the legend names every clock domain and the two wire meanings', () => {
-  const { page: app } = page();
+test('the document and the page carry no legend or legend text', () => {
+  const { page: app, document } = page();
   render(app, fixture('signals'), { targets: [fixture('sink')] });
-  const legend = app.$('legend').textContent;
-  assert.match(legend, /sync reset sync_reset/);
-  assert.match(legend, /async reset rst_n/);
-  assert.match(legend, /async reset clear/);
-  assert.match(legend, /▼ negedge clk/);
-  assert.match(legend, /combinational/);
-  assert.match(legend, /bus \(width > 1\)/);
-  assert.match(legend, /EN badge/);
-  assert.equal(app.$('legend').hidden, false);
+  assert.equal(app.$('legend'), null, 'the page has no #legend element');
+  assert.equal(byAttribute(app.document.body, 'id', 'legend').length, 0);
+  assert.doesNotMatch(document.html, /id="legend"/);
+  assert.doesNotMatch(document.html, /bus \(width > 1\)|EN badge ·|arrow at the consumer/);
+  assert.doesNotMatch(
+    app.document.body.textContent,
+    /bus \(width > 1\)|EN badge ·|arrow at the consumer/,
+    'no legend text is rendered',
+  );
 });
 
 test('a block that reads and writes one net is drawn with both pins', () => {
@@ -231,7 +236,7 @@ test('port rows render at ROW_HEIGHT 24 with centers on the 8px grid', () => {
   }
 });
 
-test('symbol pins start below the title and subtitle text', () => {
+test('symbol pins start below their header text: blocks have only a title, instances a title and subtitle', () => {
   const { page: app } = page();
   const graph = fixture('top');
   const targets = [fixture('leaf')];
@@ -245,13 +250,20 @@ test('symbol pins start below the title and subtitle text', () => {
     assert.ok(group, `${symbol.key} is drawn`);
     const title = all(group).find((element) => element.getAttribute('class') === 'title');
     const subtitle = all(group).find((element) => element.getAttribute('class') === 'sub');
-    assert.ok(title && subtitle, `${symbol.key} has title and subtitle text`);
+    assert.ok(title, `${symbol.key} has its title text`);
+    if (symbol.kind === 'block') {
+      assert.equal(subtitle, undefined, `${symbol.key} block has no subtitle text`);
+    } else {
+      assert.ok(subtitle, `${symbol.key} instance has its title and subtitle text`);
+    }
     const dots = all(group).filter((element) => String(element.getAttribute('class') ?? '').includes('port-dot'));
     assert.ok(dots.length > 0, `${symbol.key} draws its pins`);
     const firstPinTop = Math.min(...dots.map((dot) => Number(dot.getAttribute('y'))));
     assert.ok(firstPinTop > Number(title.getAttribute('y')), `${symbol.key} first pin is below the title`);
-    // Subtitle baseline is y=31; allow 3 px for descenders.
-    assert.ok(firstPinTop >= Number(subtitle.getAttribute('y')) + 3, `${symbol.key} first pin is below the subtitle`);
+    if (subtitle) {
+      // Subtitle baseline is y=31; allow 3 px for descenders.
+      assert.ok(firstPinTop >= Number(subtitle.getAttribute('y')) + 3, `${symbol.key} first pin is below the subtitle`);
+    }
   }
 });
 
@@ -281,7 +293,13 @@ test('long pin labels are cut to half the box and keep their full name as a titl
     assert.ok(titleElements.length <= 1, `${symbol.key} keeps at most one title element`);
     const tooltip = titleElements[0]?.textContent ?? '';
     const subtitle = all(group).find((element) => element.getAttribute('class') === 'sub');
-    assert.ok(subtitle, `${symbol.key} has its subtitle text`);
+    if (symbol.kind === 'block') {
+      assert.equal(subtitle, undefined, `${symbol.key} block has no subtitle text`);
+    } else {
+      assert.ok(subtitle, `${symbol.key} instance has its subtitle text`);
+    }
+    const header = subtitle ?? all(group).find((element) => element.getAttribute('class') === 'title');
+    assert.ok(header, `${symbol.key} has header text`);
     const sides = [
       { name: 'input', pins: [...symbol.inPins, ...symbol.controls], x: 9, anchor: null },
       { name: 'output', pins: symbol.outPins, x: width - 9, anchor: 'end' },
@@ -307,10 +325,10 @@ test('long pin labels are cut to half the box and keep their full name as a titl
           assert.ok(tooltip.includes(pin.name), `${symbol.key}.${pin.name} keeps its full name in the tooltip`);
         }
         assert.equal(label.getAttribute('text-anchor'), side.anchor, `${symbol.key}.${pin.name} label anchor`);
-        // Pin labels sit below the title/subtitle text, never over it.
+        // Pin labels sit below the header text, never over it.
         assert.ok(
-          Number(label.getAttribute('y')) >= Number(subtitle.getAttribute('y')) + 3,
-          `${symbol.key}.${pin.name} label is below the subtitle`,
+          Number(label.getAttribute('y')) >= Number(header.getAttribute('y')) + 3,
+          `${symbol.key}.${pin.name} label is below the header text`,
         );
         return side.name === 'input'
           ? side.x + text.length * ADVANCE
@@ -332,7 +350,7 @@ test('long pin labels are cut to half the box and keep their full name as a titl
   assert.ok(truncated.output > 0, 'fpnew_top has a long output pin label');
 });
 
-test('a subtitle and an enable badge stay inside their own box', () => {
+test('a block title and an enable badge stay inside their own box', () => {
   // The box is one column wide (176 px) and the column to its right holds the
   // next symbols, so every label must fit or the drawing crosses its neighbour.
   const graph = {
@@ -350,11 +368,13 @@ test('a subtitle and an enable badge stay inside their own box', () => {
   const width = Number(byAttribute(symbol, 'class', 'body').map((element) => element.getAttribute('width') ?? 176)[0] ?? 176);
   const texts = all(symbol).filter((element) => element.tagName === 'text');
   const subtitle = texts.find((element) => element.getAttribute('class') === 'sub');
-  assert.ok(subtitle, 'the block has a subtitle');
-  // A conservative advance for the 10.5 px label font is 5.2 px per character;
-  // 10 px inset plus the text must stay inside the 176 px box.
-  assert.ok(subtitle.textContent.length <= 30, `subtitle ${JSON.stringify(subtitle.textContent)} is ${subtitle.textContent.length} characters`);
-  assert.ok(10 + subtitle.textContent.length * 5.2 <= width, 'the subtitle fits the box');
+  assert.equal(subtitle, undefined, 'the block has no subtitle');
+  const title = texts.find((element) => element.getAttribute('class') === 'title');
+  assert.ok(title, 'the block has a title');
+  // The title uses the 12.5 px bold advance of 7.2 px per character; 10 px
+  // inset plus the text must stay inside the 176 px box.
+  assert.ok(title.textContent.length <= 21, `title ${JSON.stringify(title.textContent)} is ${title.textContent.length} characters`);
+  assert.ok(10 + title.textContent.length * 7.2 <= width, 'the title fits the box');
   // The full label is not lost: it is the tooltip of the symbol.
   assert.match(all(symbol).find((element) => element.tagName === 'title').textContent, /async reset rst_n \(negedge\)/);
   // The badge has its own row at the bottom of the box, below every pin.
@@ -371,9 +391,12 @@ test('a subtitle and an enable badge stay inside their own box', () => {
 test('the inspector describes a selection and offers the source jump', () => {
   const { page: app } = page();
   render(app, fixture('top'), { targets: [fixture('leaf')] });
+  assert.equal(app.$('inspector').hidden, true);
+  assert.equal(app.$('main').getAttribute('data-inspector'), 'closed');
   const symbol = byAttribute(app.$('diagram'), 'data-key', 'instance:u_named')[0];
   app.click(all(symbol).find((element) => element.getAttribute('class') === 'body'));
   assert.equal(app.$('inspector').hidden, false);
+  assert.equal(app.$('main').getAttribute('data-inspector'), 'open');
   assert.equal(app.$('inspect-title').textContent, 'u_named');
   assert.match(app.$('inspect-facts').textContent, /instance of leaf/);
   assert.match(app.$('inspect-pins').textContent, /in din ← stimulus/);
@@ -383,6 +406,30 @@ test('the inspector describes a selection and offers the source jump', () => {
   // Escape clears the selection and the inspector.
   app.window.dispatch('keydown', { key: 'Escape' });
   assert.equal(app.$('inspector').hidden, true);
+  assert.equal(app.$('main').getAttribute('data-inspector'), 'closed');
+  assert.equal(hasClass(app.$('diagram'), 'selected').length, 0, 'Escape clears the selection outline');
+});
+
+test('keyboard Enter and Space select an object and open the inspector without a source message', () => {
+  const { page: app } = page();
+  render(app, fixture('top'), { targets: [fixture('leaf')] });
+  const diagram = app.$('diagram');
+  const body = all(byAttribute(diagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  const enter = app.window.dispatch('keydown', { key: 'Enter', target: body });
+  assert.equal(enter.defaultPrevented, true, 'Enter is consumed by the page');
+  assert.equal(app.$('inspector').hidden, false);
+  assert.equal(app.$('main').getAttribute('data-inspector'), 'open');
+  assert.equal(app.$('inspect-title').textContent, 'u_named');
+  assert.equal(sourceMessages(app).length, 0, 'keyboard selection sends no source message');
+  app.window.dispatch('keydown', { key: 'Escape' });
+  assert.equal(app.$('inspector').hidden, true);
+  const row = all(byAttribute(diagram, 'data-key', 'port:stimulus')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  const space = app.window.dispatch('keydown', { key: ' ', target: row });
+  assert.equal(space.defaultPrevented, true, 'Space is consumed by the page');
+  assert.equal(app.$('inspect-title').textContent, 'input port stimulus');
+  assert.equal(sourceMessages(app).length, 0, 'keyboard selection sends no source message');
 });
 
 test('dragging a symbol snaps it to the grid and posts one move', () => {
@@ -420,6 +467,150 @@ test('dragging a symbol snaps it to the grid and posts one move', () => {
   refreshed.page.pointer('pointerdown', box, { clientX: 10, clientY: 10 });
   refreshed.page.pointer('pointerup', box);
   assert.equal(refreshed.page.posted.filter((message) => message.type === 'move').length, 0);
+});
+
+test('dragging a symbol never selects it or opens the inspector', () => {
+  const { page: app } = page();
+  render(app, fixture('top'), { targets: [fixture('leaf')] });
+  const diagram = app.$('diagram');
+  const captured = [];
+  diagram.setPointerCapture = (id) => captured.push(id);
+  diagram.releasePointerCapture = () => {};
+  assert.equal(app.$('inspector').hidden, true);
+  assert.equal(app.$('main').getAttribute('data-inspector'), 'closed');
+  const symbol = byAttribute(diagram, 'data-key', 'instance:u_named')[0];
+  const body = all(symbol).find((element) => element.getAttribute('class') === 'body');
+  app.pointer('pointerdown', body, { clientX: 100, clientY: 100, pointerId: 1 });
+  app.pointer('pointermove', body, { clientX: 143, clientY: 137, pointerId: 1, buttons: 1 });
+  assert.deepEqual(captured, [1], 'the drag captures the pointer once it starts');
+  assert.equal(app.$('inspector').hidden, true, 'crossing the drag threshold does not open the inspector');
+  assert.equal(app.$('main').getAttribute('data-inspector'), 'closed');
+  assert.equal(hasClass(diagram, 'selected').length, 0, 'the dragged symbol is not selected');
+  app.pointer('pointerup', body, { pointerId: 1 });
+  assert.equal(app.posted.filter((message) => message.type === 'move').length, 1);
+  assert.equal(app.$('inspector').hidden, true, 'dropping the drag does not open the inspector');
+  assert.equal(app.$('main').getAttribute('data-inspector'), 'closed');
+  assert.equal(hasClass(diagram, 'selected').length, 0, 'the symbol stays unselected after the drag');
+});
+
+test('dragging another object keeps the current selection and ignores the drag click', () => {
+  const { page: app } = page();
+  render(app, fixture('top'), { targets: [fixture('leaf')] });
+  const diagram = app.$('diagram');
+  diagram.setPointerCapture = () => {};
+  diagram.releasePointerCapture = () => {};
+  const rowBody = all(byAttribute(diagram, 'data-key', 'port:stimulus')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  app.click(rowBody);
+  assert.equal(app.$('inspector').hidden, false);
+  assert.equal(app.$('inspect-title').textContent, 'input port stimulus');
+  const body = all(byAttribute(diagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  app.pointer('pointerdown', body, { clientX: 100, clientY: 100, pointerId: 2 });
+  app.pointer('pointermove', body, { clientX: 143, clientY: 137, pointerId: 2, buttons: 1 });
+  assert.equal(app.$('inspect-title').textContent, 'input port stimulus', 'starting a drag keeps the selected object');
+  app.pointer('pointerup', body, { pointerId: 2 });
+  assert.equal(app.$('inspect-title').textContent, 'input port stimulus', 'ending a drag keeps the selected object');
+  assert.equal(app.$('inspector').hidden, false);
+  const selected = all(diagram)
+    .filter((element) => String(element.getAttribute('class') ?? '').split(/\s+/).includes('selected'))
+    .map((element) => element.getAttribute('data-key'))
+    .filter(Boolean);
+  assert.deepEqual(selected, ['port:stimulus'], 'only the previously selected row stays selected');
+  // The browser's click after the drag must not change the selection.
+  const moved = all(byAttribute(diagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  app.click(moved);
+  assert.equal(app.$('inspect-title').textContent, 'input port stimulus', 'the click after a drag changes no selection');
+  // A later normal click still selects the dragged symbol.
+  const fresh = all(byAttribute(diagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  app.click(fresh);
+  assert.equal(app.$('inspect-title').textContent, 'u_named');
+});
+
+test('the click synthesized after a drag is ignored and a later click still selects', () => {
+  const { page: app } = page();
+  render(app, fixture('top'), { targets: [fixture('leaf')] });
+  const diagram = app.$('diagram');
+  diagram.setPointerCapture = () => {};
+  diagram.releasePointerCapture = () => {};
+  const body = all(byAttribute(diagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  app.pointer('pointerdown', body, { clientX: 100, clientY: 100, pointerId: 3 });
+  app.pointer('pointermove', body, { clientX: 143, clientY: 137, pointerId: 3, buttons: 1 });
+  app.pointer('pointerup', body, { pointerId: 3 });
+  assert.equal(app.$('inspector').hidden, true);
+  const moved = all(byAttribute(diagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  app.click(moved);
+  assert.equal(app.$('inspector').hidden, true, 'the click after a drag opens no inspector');
+  assert.equal(app.$('main').getAttribute('data-inspector'), 'closed');
+  assert.equal(hasClass(diagram, 'selected').length, 0, 'the click after a drag selects nothing');
+  const fresh = all(byAttribute(diagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  app.click(fresh);
+  assert.equal(app.$('inspector').hidden, false, 'a normal click still selects');
+  assert.equal(app.$('inspect-title').textContent, 'u_named');
+  assert.equal(app.$('main').getAttribute('data-inspector'), 'open');
+});
+
+test('clicking an already selected object keeps its DOM node for a following double-click', () => {
+  const { page: app } = page();
+  render(app, fixture('top'), { targets: [fixture('leaf')] });
+  const diagram = app.$('diagram');
+  let body = all(byAttribute(diagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  app.click(body);
+  assert.equal(app.$('inspector').hidden, false);
+  assert.equal(app.$('inspect-title').textContent, 'u_named');
+  body = all(byAttribute(diagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  assert.ok(body, 'the selected instance is redrawn');
+  app.click(body);
+  const same = all(byAttribute(diagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  assert.equal(same, body, 'a second click on the selected object keeps the same DOM node');
+  app.posted.length = 0;
+  app.dblclick(same);
+  assert.deepEqual(sourceMessages(app), [{ type: 'source', module: 'top', kind: 'instance', name: 'u_named' }]);
+});
+
+test('an inspector click keeps the selection and a double-click over it still sources the canvas object', () => {
+  const { page: app } = page();
+  render(app, fixture('top'), { targets: [fixture('leaf')] });
+  const diagram = app.$('diagram');
+  const inspector = app.$('inspector');
+  const fact = app.document.createElement('div');
+  inspector.appendChild(fact);
+
+  let body = all(byAttribute(diagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  app.window.dispatch('click', { target: body, clientX: 120, clientY: 80 });
+  assert.equal(app.$('inspector').hidden, false);
+  assert.equal(app.$('inspect-title').textContent, 'u_named');
+  assert.equal(app.$('main').getAttribute('data-inspector'), 'open');
+
+  // A click on the inspector does not clear the selection or close the panel.
+  app.window.dispatch('click', { target: fact, clientX: 640, clientY: 300 });
+  assert.equal(app.$('inspector').hidden, false, 'clicking the inspector keeps it open');
+  assert.equal(app.$('inspect-title').textContent, 'u_named', 'clicking the inspector keeps the selection');
+  assert.equal(app.$('main').getAttribute('data-inspector'), 'open');
+
+  // The first click of a real double-click selects the object under the
+  // canvas; the second lands on the inspector that opened over it, at the same
+  // coordinates and immediately after, and still sources the canvas object.
+  app.posted.length = 0;
+  body = all(byAttribute(diagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  app.window.dispatch('click', { target: body, clientX: 120, clientY: 80 });
+  app.window.dispatch('dblclick', { target: fact, clientX: 120, clientY: 80, button: 0 });
+  assert.deepEqual(sourceMessages(app), [{ type: 'source', module: 'top', kind: 'instance', name: 'u_named' }]);
+
+  // A double-click far from the recorded canvas click must not invent one.
+  app.posted.length = 0;
+  app.window.dispatch('dblclick', { target: fact, clientX: 520, clientY: 420, button: 0 });
+  assert.deepEqual(sourceMessages(app), [], 'a double-click at different coordinates posts no source');
 });
 
 test('dragging a port row snaps it to 4+8n and posts one move', () => {
@@ -518,7 +709,7 @@ test('a stored point places the symbol and a foreign document says so', () => {
   render(app, fixture('top'), { targets: [fixture('leaf')], layout: { nodes: { 'instance:u_named': { x: 644, y: 220 } }, foreign: false, reason: 'ours' } });
   const symbol = byAttribute(app.$('diagram'), 'data-key', 'instance:u_named')[0];
   assert.equal(symbol.getAttribute('transform'), 'translate(644 220)');
-  assert.equal(app.$('layout-state').textContent, 'layout saved per variant');
+  assert.equal(app.$('layout-state').hidden, true, 'a normal layout document shows no badge');
 
   // A stored point that is still off-grid (for example from an older writer)
   // is snapped before it is drawn: 642 -> 644 and 218 -> 220.
@@ -530,8 +721,9 @@ test('a stored point places the symbol and a foreign document says so', () => {
 
   const foreign = page();
   render(foreign.page, fixture('top'), { targets: [fixture('leaf')], layout: { nodes: {}, foreign: true, reason: 'unsupported liveSchematic.preview version 2' } });
+  assert.equal(foreign.page.$('layout-state').hidden, false, 'a foreign layout shows its badge');
   assert.equal(foreign.page.$('layout-state').getAttribute('data-foreign'), 'true');
-  assert.match(foreign.page.$('layout-state').textContent, /read-only/);
+  assert.equal(foreign.page.$('layout-state').textContent, 'foreign layout · read-only');
   assert.match(foreign.page.$('layout-state').title, /never overwritten/);
   // A drag in a foreign document is drawn but announced as unsaved.
   const box = all(byAttribute(foreign.page.$('diagram'), 'data-key', 'instance:u_named')[0]).find((element) => element.getAttribute('class') === 'body');
@@ -556,7 +748,14 @@ test('an error is visible, names the address, and the next render replaces it', 
   render(app, fixture('top'), { targets: [fixture('leaf')] });
   assert.equal(app.$('error').hidden, true, 'a later render hides the old error');
   assert.equal(app.document.body.getAttribute('data-state'), 'ready');
-  assert.equal(app.$('legend').hidden, false);
+  assert.equal(app.$('status').textContent, '', 'a finished render leaves the status line empty');
+  assert.equal(app.$('layout-state').hidden, true, 'a normal render hides the layout badge');
+  // An error after a render hides the badge too, including a visible foreign one.
+  render(app, fixture('top'), { targets: [fixture('leaf')], layout: { nodes: {}, foreign: true, reason: 'unsupported liveSchematic.preview version 2' } });
+  assert.equal(app.$('layout-state').hidden, false);
+  app.send({ type: 'error', title: 'Could not load top', message: 'gone', url: 'http://127.0.0.1:8080/api/modules/top' });
+  assert.equal(app.$('layout-state').hidden, true, 'an error hides the layout badge');
+  assert.equal(app.$('status').textContent, '', 'an error leaves the status line empty');
 });
 
 test('busy and status messages replace the status line', () => {
@@ -700,8 +899,14 @@ test('double-clicking a row, instance, block or net posts exactly one source mes
     app.posted.length = 0;
     const group = byAttribute(app.$('diagram'), 'data-key', testCase.key)[0];
     assert.ok(group, `${testCase.label} is drawn`);
-    const body = all(group).find((element) => element.getAttribute('class') === 'body');
+    let body = all(group).find((element) => element.getAttribute('class') === 'body');
     assert.ok(body, `${testCase.label} has a body`);
+    app.click(body);
+    assert.equal(app.$('inspector').hidden, false, `${testCase.label} click selects it`);
+    assert.deepEqual(plain(app.posted), [], `${testCase.label} single click posts nothing`);
+    body = all(byAttribute(app.$('diagram'), 'data-key', testCase.key)[0])
+      .find((element) => element.getAttribute('class') === 'body');
+    assert.ok(body, `${testCase.label} has a body after selecting`);
     app.dblclick(body);
     assert.deepEqual(plain(app.posted), [testCase.expected], `${testCase.label} posts only its source message`);
   }
@@ -711,8 +916,13 @@ test('double-clicking a row, instance, block or net posts exactly one source mes
   app.posted.length = 0;
   const wire = byAttribute(app.$('diagram'), 'data-net', 'a')[0];
   assert.ok(wire, 'net a is drawn');
-  const line = all(wire).find((element) => element.getAttribute('class') === 'wire-line');
+  let line = all(wire).find((element) => element.getAttribute('class') === 'wire-line');
   assert.ok(line, 'net a has its wire');
+  app.click(line);
+  assert.equal(app.$('inspect-title').textContent, 'net a');
+  assert.deepEqual(plain(app.posted), [], 'a net single click posts nothing');
+  line = all(byAttribute(app.$('diagram'), 'data-net', 'a')[0])
+    .find((element) => element.getAttribute('class') === 'wire-line');
   app.dblclick(line);
   assert.deepEqual(plain(app.posted), [{ type: 'source', module: 'signals', kind: 'net', name: 'a' }]);
   // The page asks for a source location even without one: the host decides
@@ -721,7 +931,11 @@ test('double-clicking a row, instance, block or net posts exactly one source mes
   render(plainPage.page, fixture('top'), { targets: [fixture('leaf')] });
   plainPage.page.posted.length = 0;
   const portRow = byAttribute(plainPage.page.$('diagram'), 'data-key', 'port:stimulus')[0];
-  plainPage.page.dblclick(all(portRow).find((element) => element.getAttribute('class') === 'body'));
+  const portBody = all(portRow).find((element) => element.getAttribute('class') === 'body');
+  plainPage.page.click(portBody);
+  assert.deepEqual(plain(plainPage.page.posted), [], 'a port single click posts nothing');
+  const freshPortRow = byAttribute(plainPage.page.$('diagram'), 'data-key', 'port:stimulus')[0];
+  plainPage.page.dblclick(all(freshPortRow).find((element) => element.getAttribute('class') === 'body'));
   assert.deepEqual(plain(plainPage.page.posted), [{ type: 'source', module: 'top', kind: 'port', name: 'stimulus' }]);
 });
 
@@ -858,7 +1072,7 @@ test('port rows drop the in/out tag and keep one tooltip with direction, name, w
   assert.ok(outputTooltip.includes('sync reset rst_n'));
 });
 
-test('block subtitles show only line N and block tooltips always carry the full domain label', () => {
+test('blocks have no subtitle but block tooltips always carry the full domain label', () => {
   const signals = fixture('signals');
   const targets = [fixture('sink')];
   const { page: app } = page();
@@ -870,14 +1084,16 @@ test('block subtitles show only line N and block tooltips always carry the full 
     const group = byAttribute(diagram, 'data-key', symbol.key)[0];
     assert.ok(group, `${symbol.key} is drawn`);
     const subtitle = all(group).find((element) => element.getAttribute('class') === 'sub');
-    assert.ok(subtitle, `${symbol.key} has a subtitle`);
-    assert.equal(subtitle.textContent, `line ${symbol.line === null ? '?' : symbol.line}`, `${symbol.key} subtitle is only its line`);
-    assert.doesNotMatch(subtitle.textContent, /posedge|negedge|combinational/, `${symbol.key} subtitle has no domain text`);
+    assert.equal(subtitle, undefined, `${symbol.key} block has no subtitle`);
+    const texts = all(group).filter((element) => element.tagName === 'text').map((element) => element.textContent);
+    assert.equal(texts.some((text) => /^line\b/.test(text)), false, `${symbol.key} draws no line number text`);
+    assert.equal(texts.some((text) => /posedge|negedge|combinational/.test(text)), false, `${symbol.key} draws no domain subtitle`);
     const titles = all(group).filter((element) => element.tagName === 'title');
     assert.equal(titles.length, 1, `${symbol.key} has one tooltip`);
     assert.ok(titles[0].textContent.includes(symbol.domainLabel), `${symbol.key} tooltip carries the full domain label`);
   }
-  // A block with no source location prints `line ?`, not a number or domain.
+  // A block with no source location still has no line caption, and its tooltip
+  // still names its domain.
   const noLine = {
     name: 'noline', parameters: {}, ports: [], instances: [], domains: [],
     nets: [{ name: 'n', data_type: 'logic', bit_width: 1, endpoints: [] }],
@@ -891,10 +1107,27 @@ test('block subtitles show only line N and block tooltips always carry the full 
   const group = byAttribute(blank.$('diagram'), 'data-key', 'block:b')[0];
   assert.ok(group, 'the unsourced block is drawn');
   const subtitle = all(group).find((element) => element.getAttribute('class') === 'sub');
-  assert.equal(subtitle.textContent, 'line ?');
+  assert.equal(subtitle, undefined, 'the unsourced block has no subtitle');
+  assert.doesNotMatch(group.textContent, /\bline\b/, 'the unsourced block prints no line caption');
   const titles = all(group).filter((element) => element.tagName === 'title');
   assert.equal(titles.length, 1);
   assert.ok(titles[0].textContent.includes('combinational'), 'a combinational block tooltip still names its domain');
+});
+
+test('an unresolved instance keeps its unresolved class and notice without a flag caption', () => {
+  const { page: app } = page();
+  render(app, fixture('signals'), { targets: [] });
+  const group = byAttribute(app.$('diagram'), 'data-key', 'instance:u_sink')[0];
+  assert.ok(group, 'the unresolved instance is drawn');
+  assert.ok(String(group.getAttribute('class')).split(/\s+/).includes('unresolved'), 'the instance keeps its unresolved class');
+  assert.equal(hasClass(group, 'flag').length, 0, 'no flag element is drawn');
+  const flagText = all(group).filter((element) => element.tagName === 'text')
+    .map((element) => element.textContent)
+    .filter((text) => /pins from this graph only/i.test(text));
+  assert.deepEqual(flagText, [], 'no flag caption is drawn');
+  const notice = app.$('notice');
+  assert.equal(notice.hidden, false, 'the unresolved target is reported');
+  assert.match(notice.textContent, /instance u_sink: target "sink" is not shown/);
 });
 
 test('each symbol has at most one tooltip and instance tooltips keep truncated full text', () => {
@@ -917,18 +1150,67 @@ test('each symbol has at most one tooltip and instance tooltips keep truncated f
       assert.ok(titleElements.length <= 1, `${name}: ${symbol.key} has at most one title (${titleElements.length})`);
       const tooltip = titleElements[0]?.textContent ?? '';
       const titleText = all(group).find((element) => element.getAttribute('class') === 'title')?.textContent ?? '';
-      const subtitle = all(group).find((element) => element.getAttribute('class') === 'sub')?.textContent ?? '';
+      const subtitleElement = all(group).find((element) => element.getAttribute('class') === 'sub');
+      if (symbol.kind === 'block') {
+        assert.equal(subtitleElement, undefined, `${name}: ${symbol.key} block has no subtitle`);
+      } else {
+        assert.ok(subtitleElement, `${name}: ${symbol.key} instance has its subtitle`);
+      }
       if (titleText.endsWith('…')) {
         assert.ok(tooltip.includes(symbol.title), `${name}: ${symbol.key} tooltip restores the full title`);
       }
-      if (subtitle.endsWith('…')) {
-        const fullSubtitle = symbol.kind === 'block' ? `line ${symbol.line === null ? '?' : symbol.line}` : symbol.name;
-        assert.ok(tooltip.includes(fullSubtitle), `${name}: ${symbol.key} tooltip restores the full subtitle`);
-        if (symbol.kind === 'instance') truncatedInstances += 1;
+      if (subtitleElement && subtitleElement.textContent.endsWith('…')) {
+        assert.ok(tooltip.includes(symbol.name), `${name}: ${symbol.key} tooltip restores the full subtitle`);
+        truncatedInstances += 1;
       }
     }
     if (name === 'fpnew_top') assert.ok(truncatedInstances > 0, 'fpnew_top has an instance name longer than the subtitle budget');
   }
+});
+
+test('the stylesheet overlays the inspector, disables canvas text selection and hides an empty status line', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'media', 'webview.css'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({
+    selectors: match[1].split(',').map((selector) => selector.trim()).filter(Boolean),
+    body: match[2],
+  }));
+  assert.ok(rules.length > 0, 'the stylesheet has rules');
+  const none = '(?:^|[;\\s])-?webkit-user-select\\s*:\\s*none|(?:^|[;\\s])user-select\\s*:\\s*none';
+  const noneRules = rules.filter((rule) => new RegExp(none).test(rule.body));
+  const canvasNone = noneRules.filter((rule) => rule.selectors.some((selector) => /#diagram|#canvas-wrap|\bsvg\b/.test(selector)));
+  assert.ok(canvasNone.length > 0, 'a canvas rule disables text selection');
+  const canvasBodies = canvasNone.map((rule) => rule.body).join(';');
+  assert.match(canvasBodies, /(^|[;\s])-webkit-user-select\s*:\s*none/, 'the canvas sets -webkit-user-select: none');
+  assert.match(canvasBodies, /(^|[;\s])user-select\s*:\s*none/, 'the canvas sets user-select: none');
+  const appliesToInspector = (selector) => /\baside\b|#inspector\b/.test(selector) || /^(?:\*|html|body|:root)$/.test(selector);
+  const inspectorNone = noneRules.some((rule) => rule.selectors.some(appliesToInspector));
+  if (inspectorNone) {
+    const override = rules.some((rule) => rule.selectors.some((selector) => /\baside\b|#inspector\b/.test(selector))
+      && /(^|[;\s])user-select\s*:\s*(?:text|auto|contain)/.test(rule.body));
+    assert.ok(override, 'inspector text stays selectable when a broad rule disables selection');
+  }
+  const asideRule = rules.find((rule) => rule.selectors.some((selector) => /\baside\b|#inspector\b/.test(selector))
+    && /position\s*:\s*absolute/.test(rule.body));
+  assert.ok(asideRule, 'the inspector is absolutely positioned as an overlay');
+  const twoColumn = rules.filter((rule) => {
+    const match = /grid-template-columns\s*:\s*([^;]+)/.exec(rule.body);
+    if (!match) return false;
+    const tracks = match[1].replace(/\([^()]*\)/g, 'X').trim().split(/\s+/).filter(Boolean);
+    if (tracks.length <= 1) return false;
+    return rule.selectors.some((selector) => /(^|[\s>+~])main(?![\w-])/.test(selector) || /#main\b/.test(selector) || /data-inspector/.test(selector));
+  });
+  assert.deepEqual(twoColumn.map((rule) => rule.selectors.join(', ')), [],
+    'no rule reserves a second column that opening the inspector could squeeze the canvas into');
+  // The open/closed state keeps its attribute for styling hooks but must not
+  // change the canvas grid columns.
+  const openColumns = rules.filter((rule) => rule.selectors.some((selector) => /data-inspector/.test(selector))
+    && /grid-template-columns/.test(rule.body));
+  assert.deepEqual(openColumns.map((rule) => rule.selectors.join(', ')), [],
+    'opening the inspector changes no canvas columns');
+  const statusHidden = rules.some((rule) => rule.selectors.some((selector) => /#status:empty$/.test(selector))
+    && /(?:display\s*:\s*none|visibility\s*:\s*hidden)/.test(rule.body));
+  assert.ok(statusHidden, 'an empty status line is hidden by CSS');
 });
 
 test('net tooltips keep their existing text', () => {
@@ -968,8 +1250,13 @@ test('dragging, selecting and other interactions do not post a source message', 
   assert.equal(sourceMessages(app).length, 0, 'a drag only moves');
   const freshBody = all(byAttribute(diagram, 'data-key', 'instance:u_named')[0])
     .find((element) => element.getAttribute('class') === 'body');
+  // The browser synthesizes a click after the drag; it is ignored.
+  app.click(freshBody);
+  assert.equal(sourceMessages(app).length, 0, 'the click after a drag sends no source');
   // A double-click arriving straight after a drag is ignored.
-  app.dblclick(freshBody);
+  const freshBodyAfterClick = all(byAttribute(diagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  app.dblclick(freshBodyAfterClick);
   assert.equal(sourceMessages(app).length, 0, 'a double-click after a drag posts no source');
   const wire = byAttribute(diagram, 'data-net', 'relay_wire')[0];
   app.click(all(wire).find((element) => element.getAttribute('class') === 'wire-line'));
@@ -993,6 +1280,9 @@ test('dragging, selecting and other interactions do not post a source message', 
   quiet.page.pointer('pointerup', quietBody, { pointerId: 2 });
   quietBody = all(byAttribute(quietDiagram, 'data-key', 'instance:u_named')[0])
     .find((element) => element.getAttribute('class') === 'body');
+  quiet.page.click(quietBody);
+  quietBody = all(byAttribute(quietDiagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
   quiet.page.dblclick(quietBody);
   assert.equal(sourceMessages(quiet.page).length, 0, 'the double-click right after a drag is suppressed');
   for (let click = 0; click < 2; click += 1) {
@@ -1000,6 +1290,9 @@ test('dragging, selecting and other interactions do not post a source message', 
       .find((element) => element.getAttribute('class') === 'body');
     quiet.page.pointer('pointerdown', quietBody, { clientX: 100, clientY: 100, pointerId: 3 + click });
     quiet.page.pointer('pointerup', quietBody, { pointerId: 3 + click });
+    quietBody = all(byAttribute(quietDiagram, 'data-key', 'instance:u_named')[0])
+      .find((element) => element.getAttribute('class') === 'body');
+    quiet.page.click(quietBody);
   }
   quietBody = all(byAttribute(quietDiagram, 'data-key', 'instance:u_named')[0])
     .find((element) => element.getAttribute('class') === 'body');

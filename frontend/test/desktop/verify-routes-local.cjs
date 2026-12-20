@@ -21,10 +21,11 @@
 // packaging fidelity (every shipped file is byte-identical to frontend/),
 // grid, module ports, orthogonal wires with arrows at consumers, no two nets
 // sharing a collinear run (checked on the first render, after a drag is saved,
-// and after Refresh), sync and async reset domains in the legend,
+// and after Refresh), no legend, sync and async reset domains,
 // drag-and-persist through the backend layout document, restore after Refresh,
-// instance source line, and the visible error panel for a module the backend
-// does not have. Any uncaught page error fails the run.
+// single-click selection, real double-click source jumps for an instance and a
+// net, and the visible error panel for a module the backend does not have. Any
+// uncaught page error fails the run.
 //
 // The run dismisses the error test's toast before the final full-width
 // screenshots, so those images show the drawing and not a test artifact.
@@ -85,6 +86,7 @@ endmodule
 
 const BACKEND = path.resolve(arg('backend', path.join(WORKSPACE, 'backend/build/http-limit-verify-20261209/live-schematic-backend')));
 const MODULE = arg('module', 'demo');
+const DOUBLE_CLICK_NET = 'result';
 const KEEP = flag('keep');
 const LABEL = arg('label', path.basename(path.dirname(BACKEND)) || 'run');
 const SCREENS = path.join(ASSETS, 'screens', LABEL);
@@ -394,6 +396,32 @@ async function findWebview(window, predicate, label, options = {}) {
 }
 
 const textOf = (frame, selector) => frame.locator(selector).innerText().catch(() => null);
+const contentOf = (frame, selector) => frame.locator(selector).textContent().catch(() => null);
+
+// A point on a drawn wire where the wire path itself is the topmost element,
+// as an offset from the path's bounding box: a real mouse double-click there
+// targets the net rather than the canvas or a symbol.
+async function wirePoint(frame, net) {
+    const line = frame.locator(`[data-net="${net}"] .wire-line`);
+    // The drawing can be wider than the canvas column; a real user scrolls to
+    // bring the net into view before double-clicking it.
+    await line.scrollIntoViewIfNeeded();
+    const point = await line.evaluate((node) => {
+        const total = node.getTotalLength();
+        const rect = node.getBoundingClientRect();
+        for (let step = 1; step < 20; step += 1) {
+            const local = node.getPointAtLength((total * step) / 20);
+            const ctm = node.getScreenCTM();
+            if (!ctm) continue;
+            const x = ctm.a * local.x + ctm.c * local.y + ctm.e;
+            const y = ctm.b * local.x + ctm.d * local.y + ctm.f;
+            if (document.elementFromPoint(x, y) === node) return { x: x - rect.left, y: y - rect.top };
+        }
+        return null;
+    });
+    assert.ok(point, `net ${net} has a visible point on its wire for a real double-click`);
+    return point;
+}
 
 // Collects everything needed to explain a failure. Called only on the way out.
 async function diagnose(context, error) {
@@ -615,6 +643,10 @@ async function main() {
             assert.equal(status, 200, `instance source ${instance}`);
             assert.equal(body.start_line, 6, `instance source line for ${instance}`);
         }
+        const netSource = await api(backend.base, `/api/modules/${MODULE}/nets/${DOUBLE_CLICK_NET}/source`);
+        assert.equal(netSource.status, 200, `net source ${DOUBLE_CLICK_NET}`);
+        assert.ok(Number.isInteger(netSource.body?.start_line), `net ${DOUBLE_CLICK_NET} source line: ${JSON.stringify(netSource.body)}`);
+        const netSourceLine = netSource.body.start_line;
         note(`graph: ${graph.ports.length} ports, ${graph.instances.length} instance, ${graph.blocks.length} blocks, ${graph.domains.length} domains`);
 
         step('launch an isolated VS Code with the packaged extension');
@@ -744,7 +776,8 @@ async function main() {
                 const app = await findWebview(window, async (frame) => (await textOf(frame, '#title')) === MODULE, 'the demo preview to render');
                 await app.locator('[data-key="instance:g[0].u"]').waitFor({ timeout: 30000 });
                 await until('the page to reach the ready state', async () => (await app.locator('body').getAttribute('data-state')) === 'ready');
-                note(await textOf(app, '#status'));
+                assert.equal(await contentOf(app, '#status'), '', 'a finished render leaves the status line empty');
+                note('the ready page has an empty status line');
 
                 step('the extension started its own backend from the configured settings');
                 let started = [];
@@ -830,6 +863,10 @@ async function main() {
                 const instanceText = await instance.evaluate((node) => node.textContent.replace(/\s+/g, ' ').trim());
                 assert.match(instanceText, /child/, 'the instance shows its target module');
                 assert.match(instanceText, /g\[0\]\.u/, 'the instance shows its name');
+                assert.equal((await instance.locator('.sub').textContent()).trim(), 'g[0].u',
+                    'the instance keeps its name as the subtitle');
+                assert.equal(await app.locator('#diagram .symbols g.symbol.kind-block .sub').count(), 0,
+                    'function blocks show no line subtitle');
                 // The pins an instance box draws are the target variant's own
                 // ports: child #(.W(4)) has exactly d in and q out.
                 const pinLabels = await instance.locator('.pin-label, .pin-control').evaluateAll(
@@ -837,12 +874,12 @@ async function main() {
                 assert.deepEqual(pinLabels, ['d', 'q'], `the instance pins are ${JSON.stringify(pinLabels)}`);
                 assert.equal(await instance.locator('.port-dot').count(), 2, 'one port dot per pin');
                 assert.equal(await instance.locator('.flag').count(), 0, 'the target graph resolved, so no unresolved flag');
+                assert.equal(await app.locator('#diagram .symbols .flag').count(), 0, 'no flag caption is drawn');
                 note(`instance pins ${pinLabels.join(', ')}`);
 
                 step('clock domains: one synchronous, one asynchronous reset');
-                const legend = await textOf(app, '#legend');
-                assert.match(legend, /posedge clk · sync reset rst_n/, legend);
-                assert.match(legend, /posedge clk · async reset rst_n \(negedge\)/, legend);
+                assert.equal(await app.locator('#legend').count(), 0, 'the page carries no legend element');
+                assert.equal(await app.locator('#layout-state').isHidden(), true, 'a normal layout shows no badge');
                 const blocks = await app.locator('#diagram .symbols g.symbol.kind-block').count();
                 assert.equal(blocks, graph.blocks.length, 'one symbol per function block');
                 const bars = await app.locator('#diagram .symbols g.symbol.kind-block .domain-bar').evaluateAll(
@@ -929,6 +966,10 @@ async function main() {
                 await window.mouse.up();
                 await until('the save confirmation', async () => /Saved instance:g\[0\]\.u at /.test((await textOf(app, '#status')) ?? ''));
                 const saved = await textOf(app, '#status');
+                assert.equal(await app.locator('#inspector').isHidden(), true, 'dragging must not open the inspector');
+                assert.equal(await app.locator('#main').getAttribute('data-inspector'), 'closed');
+                assert.equal(await app.locator('body').evaluate(() => window.getSelection().toString()), '',
+                    'dragging must not leave text selected');
                 // The route is recomputed inside the drag (pointermove) and the
                 // stored document comes back through the host; by the save
                 // confirmation both have settled, so the drawing must still be
@@ -957,7 +998,12 @@ async function main() {
 
                 step('Refresh restores the stored layout');
                 await app.getByRole('button', { name: 'Refresh' }).click();
-                await until('the page to reload from the backend', async () => /Ready·|Ready ·/.test((await textOf(app, '#status')) ?? ''));
+                await until('the page to reload from the backend', async () => {
+                    const state = await app.locator('body').getAttribute('data-state');
+                    const status = await contentOf(app, '#status');
+                    const transform = await instance.getAttribute('transform').catch(() => null);
+                    return state === 'ready' && status === '' && transform === after;
+                });
                 await until('the stored position to come back', async () => (await instance.getAttribute('transform')) === after);
                 assert.equal(await instance.getAttribute('transform'), after, 'Refresh lost the stored position');
                 // Refresh redraws from the backend's stored layout document, a
@@ -966,15 +1012,68 @@ async function main() {
                 assertNoCollinearOverlaps(await wireSegments(app), 'after Refresh');
                 note('the symbol is back where it was saved');
 
-                step('go to the RTL source of the instance');
+                step('select an object, keep the canvas width, and go to the RTL source');
+                const diagramBefore = await app.locator('#diagram').boundingBox();
+                const canvasBefore = await app.locator('#canvas-wrap').boundingBox();
+                assert.ok(diagramBefore && canvasBefore, 'the diagram and canvas have boxes before selection');
                 await instance.locator('rect.body').click({ position: { x: 40, y: 20 } });
                 await app.locator('#inspector').waitFor({ state: 'visible' });
                 assert.match(await textOf(app, '#inspect-title'), /g\[0\]\.u/);
+                assert.equal(await app.locator('#main').getAttribute('data-inspector'), 'open');
+                // The inspector overlays the canvas; selecting must not squeeze
+                // the drawing into a narrower column.
+                const diagramAfter = await app.locator('#diagram').boundingBox();
+                const canvasAfter = await app.locator('#canvas-wrap').boundingBox();
+                assert.ok(diagramAfter && canvasAfter, 'the diagram and canvas have boxes after selection');
+                assert.ok(Math.abs(diagramAfter.width - diagramBefore.width) <= 1,
+                    `opening the inspector squeezed the diagram: ${diagramBefore.width} -> ${diagramAfter.width}`);
+                assert.ok(Math.abs(canvasAfter.width - canvasBefore.width) <= 1,
+                    `opening the inspector squeezed the canvas: ${canvasBefore.width} -> ${canvasAfter.width}`);
+                // A single click only selects; it must not open the editor.
+                await sleep(600);
+                assert.equal(await window.getByText('Ln 6, Col 1', { exact: true }).count(), 0,
+                    'a single click must not jump to the source');
                 await app.getByRole('button', { name: 'Go to source' }).click();
                 await window.getByText('demo.sv', { exact: true }).first().waitFor({ timeout: 30000 });
                 await window.getByText('Ln 6, Col 1', { exact: true }).first().waitFor({ timeout: 30000 });
-                note('the editor opened demo.sv at line 6');
+                note('the Go to source button opened demo.sv at line 6');
                 await window.screenshot({ path: path.join(SCREENS, '02-source.png') });
+
+                const parkEditor = async () => {
+                    await window.locator('.monaco-editor').first().click({ position: { x: 300, y: 150 } });
+                    await window.keyboard.press('Control+Home');
+                    await window.getByText('Ln 1, Col 1', { exact: true }).first().waitFor({ timeout: 15000 });
+                };
+                const closeInspector = async () => {
+                    await app.locator('#diagram').click({ position: { x: 4, y: 4 } });
+                    await app.locator('#inspector').waitFor({ state: 'hidden' });
+                };
+
+                // A real mouse double-click on the instance opens demo.sv line 6.
+                await parkEditor();
+                await closeInspector();
+                await instance.locator('rect.body').dblclick({ position: { x: 40, y: 20 } });
+                await window.getByText('Ln 6, Col 1', { exact: true }).first().waitFor({ timeout: 30000 });
+                note('double-clicking the instance opened demo.sv at line 6');
+
+                // A real mouse double-click on a net opens its source too; a
+                // single click first only selects the net.
+                await parkEditor();
+                await closeInspector();
+                const wire = app.locator(`[data-net="${DOUBLE_CLICK_NET}"] .wire-line`);
+                let wirePosition = await wirePoint(app, DOUBLE_CLICK_NET);
+                await wire.click({ position: wirePosition });
+                await app.locator('#inspector').waitFor({ state: 'visible' });
+                assert.equal((await textOf(app, '#inspect-title'))?.trim(), `net ${DOUBLE_CLICK_NET}`);
+                await sleep(600);
+                assert.equal(await window.getByText(`Ln ${netSourceLine}, Col 1`, { exact: true }).count(), 0,
+                    'a single click on a net must not jump to the source');
+                wirePosition = await wirePoint(app, DOUBLE_CLICK_NET);
+                await wire.dblclick({ position: wirePosition });
+                await window.getByText('demo.sv', { exact: true }).first().waitFor({ timeout: 30000 });
+                await window.getByText(`Ln ${netSourceLine}, Col 1`, { exact: true }).first().waitFor({ timeout: 30000 });
+                note(`double-clicking net ${DOUBLE_CLICK_NET} opened demo.sv at line ${netSourceLine}`);
+                await window.screenshot({ path: path.join(SCREENS, '02b-source-net.png') });
 
                 step('a module the backend does not have shows a visible error');
                 await command('Live Schematic: Open Module Preview', 'not_a_real_module');
@@ -985,6 +1084,7 @@ async function main() {
                 const message = await textOf(errorFrame, '#error-message');
                 assert.match(message, /not_a_real_module.*was not found/i, message);
                 assert.equal(await errorFrame.locator('body').getAttribute('data-state'), 'error');
+                assert.equal(await errorFrame.locator('#layout-state').isHidden(), true, 'an error hides the layout badge');
                 assert.equal((await api(backend.base, '/api/modules/not_a_real_module')).status, 404);
                 note(message);
                 await window.screenshot({ path: path.join(SCREENS, '03-error.png') });

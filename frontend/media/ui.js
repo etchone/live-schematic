@@ -128,13 +128,6 @@
     // the inset and slack around its pin, and the two runs never meet.
     const pinBudget = (symbol) => Math.max(4, Math.floor((symbol.width / 2 - 18) / 5.6));
     const fit = (text, max) => (text.length <= max ? { text, full: null } : { text: `${text.slice(0, max - 1)}…`, full: text });
-    // The subtitle of a box: `line N` for a block, the target name for an
-    // instance. The full domain label, with reset and reset kind, is in the
-    // box's tooltip and the inspector's line.
-    function subtitleOf(symbol) {
-      const text = symbol.kind === 'block' ? `line ${symbol.line === null ? '?' : symbol.line}` : symbol.name;
-      return fit(text, budget(5.2));
-    }
     const pinLabel = (name, symbol) => fit(name, pinBudget(symbol));
     // A symbol or row keeps one tooltip: header details and truncated pin
     // labels are merged instead of stacked as several <title> elements.
@@ -215,16 +208,17 @@
       const title = fit(symbol.title, budget(7.2));
       svgNode('text', { x: 10, y: 17, class: 'title', text: title.text }, group);
       const details = title.full ? [title.full] : [];
-      // The subtitle is one line that must stay inside the box, and the full
-      // domain label (reset, reset kind, reset edge) goes to the inspector,
-      // where there is room for it, and to the block's tooltip.
-      const subtitle = subtitleOf(symbol);
-      svgNode('text', { x: 10, y: 31, class: 'sub', text: subtitle.text }, group);
-      if (subtitle.full) details.push(subtitle.full);
+      // Only an instance has a subtitle: its target name, cut to the box. The
+      // full domain label (reset, reset kind, reset edge) goes to the block's
+      // tooltip and to the inspector, where there is room for it.
+      if (symbol.kind !== 'block') {
+        const subtitle = fit(symbol.name, budget(5.2));
+        svgNode('text', { x: 10, y: 31, class: 'sub', text: subtitle.text }, group);
+        if (subtitle.full) details.push(subtitle.full);
+      }
       if (symbol.kind === 'block') details.push(symbol.domainLabel);
       if (symbol.kind === 'block' && symbol.enables.length) {
-        // The badge takes its own row at the bottom of the box, under the pins,
-        // so it never shares a line with the subtitle.
+        // The badge takes its own row at the bottom of the box, under the pins.
         const badge = `EN ${symbol.enables.join(' ')}`;
         const width = Math.min(symbol.width - 16, 14 + badge.length * 5.6);
         const holder = svgNode('g', { class: 'badge', transform: `translate(${symbol.width - width - 6} ${symbol.height - 20})` }, group);
@@ -245,7 +239,6 @@
       }
       const tooltip = tooltipOf(details);
       if (tooltip) svgNode('title', { text: tooltip }, group);
-      if (symbol.resolved === false) svgNode('text', { x: 10, y: symbol.height - 7, class: 'flag', text: 'pins from this graph only' }, group);
     }
 
     function drawRow(parent, row) {
@@ -271,40 +264,15 @@
       svgNode('title', { text: `${row.direction} port ${fullName}${row.domainLabel ? ` · ${row.domainLabel}` : ''}` }, group);
     }
 
-    function drawLegend() {
-      const box = $('legend');
-      const items = [];
-      const seen = new Set();
-      for (const symbol of state.scene ? state.scene.symbols : []) {
-        if (symbol.kind !== 'block' || seen.has(symbol.domainKey)) continue;
-        seen.add(symbol.domainKey);
-        const item = htmlNode('span', { class: 'item' });
-        const swatch = htmlNode('span', { class: 'swatch' }, item);
-        swatch.style.background = domainColour(symbol.domainKey) || 'transparent';
-        if (!symbol.domainKey) swatch.classList.add('plain');
-        htmlNode('span', { text: symbol.domainLabel }, item);
-        items.push(item);
-      }
-      const bus = htmlNode('span', { class: 'item' });
-      htmlNode('span', { class: 'line thick' }, bus);
-      htmlNode('span', { text: 'bus (width > 1)' }, bus);
-      items.push(bus);
-      const flow = htmlNode('span', { class: 'item' });
-      htmlNode('span', { class: 'line arrow' }, flow);
-      htmlNode('span', { text: 'arrow at the consumer: signal flow' }, flow);
-      items.push(flow);
-      items.push(htmlNode('span', { class: 'item', text: 'EN badge · enables, outside the clock domain' }));
-      fill(box, items);
-      box.hidden = !state.scene;
-    }
-
     // ---- inspector -------------------------------------------------------
+    const selectionId = (target) => (target ? `${target.kind}:${target.kind === 'wire' ? target.net : target.key}` : '');
     function select(target) {
+      const changed = selectionId(state.selection) !== selectionId(target);
       state.selection = target;
       $('inspector').hidden = !target;
       $('main').setAttribute('data-inspector', target ? 'open' : 'closed');
       if (target) describe(target);
-      draw();
+      if (changed) draw();
     }
 
     function describe(target) {
@@ -398,8 +366,9 @@
       $('error-url').hidden = !message.url;
       write($('error-url'), message.url ?? '');
       showNotices([]);
-      $('legend').hidden = true;
+      $('layout-state').hidden = true;
       write($('status'), '');
+      lastClick = null;
       state.scene = null;
       state.routes = [];
       clear($('diagram'));
@@ -422,6 +391,7 @@
       state.targets = message.targets || [];
       state.layout = message.layout || { nodes: {}, foreign: false, reason: 'empty' };
       state.selection = null;
+      lastClick = null;
       $('inspector').hidden = true;
       $('error').hidden = true;
       body.setAttribute('data-state', 'busy');
@@ -431,22 +401,20 @@
       $('variant').hidden = parameters.length === 0;
       write($('variant'), parameters.map(([key, value]) => `${key}=${value}`).join(', '));
       const badge = $('layout-state');
-      badge.hidden = false;
+      badge.hidden = !state.layout.foreign;
+      badge.removeAttribute('data-foreign');
+      write(badge, '');
+      badge.title = '';
       if (state.layout.foreign) {
         badge.setAttribute('data-foreign', 'true');
         write(badge, 'foreign layout · read-only');
         badge.title = `The stored layout document cannot be used by this preview (${state.layout.reason}). It is shown with automatic positions and never overwritten.`;
-      } else {
-        badge.removeAttribute('data-foreign');
-        write(badge, 'layout saved per variant');
-        badge.title = 'Symbol positions are saved in this parameter variant\'s layout document. Drag a symbol to move it.';
       }
       rebuild();
       showNotices([].concat(message.notices || [], state.scene.problems.map((problem) => `Graph: ${problem}`)));
-      drawLegend();
       draw();
       body.setAttribute('data-state', 'ready');
-      write($('status'), `Ready · ${state.scene.rows.length} ports · ${state.scene.symbols.length} symbols · ${state.scene.wires.length} nets`);
+      write($('status'), '');
     }
 
     // ---- interaction -----------------------------------------------------
@@ -462,8 +430,25 @@
 
     let pressed = null;
     let suppressDouble = false;
+    let suppressClick = false;
     let cleanClicks = 0;
+    let lastClick = null;
     const canvas = $('diagram');
+    const inspector = $('inspector');
+    const inInspector = (node) => {
+      for (let element = node; element; element = element.parentNode) if (element === inspector) return true;
+      return Boolean(node && node.closest && node.closest('#inspector'));
+    };
+    const recentTarget = (event) => {
+      const click = lastClick;
+      if (!click
+        || !Number.isFinite(click.x) || !Number.isFinite(click.y)
+        || !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)
+        || Math.abs(event.clientX - click.x) > 4 || Math.abs(event.clientY - click.y) > 4) return null;
+      const elapsed = typeof event.timeStamp === 'number' && typeof click.stamp === 'number'
+        ? event.timeStamp - click.stamp : Date.now() - click.time;
+      return elapsed >= 0 && elapsed <= 1000 ? click.target : null;
+    };
     const redraw = (item) => {
       if (item.pointOf) for (const pin of [...item.inPins, ...item.controls, ...item.outPins]) pin.point = item.pointOf(pin);
       state.routes = window.LiveSchematicScene.routes(state.scene);
@@ -484,6 +469,7 @@
         return;
       }
       suppressDouble = true;
+      suppressClick = save;
       cleanClicks = 0;
       if (!save) {
         if (drag.item.x !== drag.originX || drag.item.y !== drag.originY) {
@@ -499,6 +485,7 @@
     };
     root.addEventListener('pointerdown', (event) => {
       if (!state.scene || event.button !== 0) return;
+      suppressClick = false;
       const target = targetOf(event.target);
       if (!target || (target.kind !== 'symbol' && target.kind !== 'row')) return;
       const item = target.kind === 'symbol'
@@ -519,7 +506,6 @@
       const dy = event.clientY - pressed.y;
       if (!pressed.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
       if (!pressed.moved) {
-        select({ kind: pressed.kind, key: pressed.item.key });
         pressed.moved = true;
         // Capture only once the pointer has moved far enough to be a drag: a
         // plain click must keep its original text or shape as the click target.
@@ -541,15 +527,25 @@
     root.addEventListener('pointercancel', () => release(false));
     root.addEventListener('lostpointercapture', () => release(false));
     root.addEventListener('click', (event) => {
+      if (inInspector(event.target)) return;
+      if (suppressClick) {
+        suppressClick = false;
+        return;
+      }
       const target = targetOf(event.target);
+      lastClick = target ? { target, x: event.clientX, y: event.clientY, time: Date.now(), stamp: event.timeStamp } : null;
       select(target);
     });
     root.addEventListener('dblclick', (event) => {
       if (!state.scene || suppressDouble) return;
       if (event.button !== undefined && event.button !== null && event.button !== 0) return;
       if (pressed && pressed.moved) return;
-      const message = sourceMessageOf(targetOf(event.target));
-      if (message) api.postMessage(message);
+      const target = inInspector(event.target) ? null : targetOf(event.target);
+      const message = sourceMessageOf(target || recentTarget(event));
+      if (message) {
+        lastClick = null;
+        api.postMessage(message);
+      }
     });
     root.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
