@@ -22,6 +22,13 @@ const STUB = 12;
 const ALIGN_WINDOW = SYMBOL_GAP + PIN_ROW * 4;
 
 const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+const byCanonical = (a, b) => {
+  const order = byName(a, b);
+  if (order) return order;
+  const aKey = JSON.stringify(a);
+  const bKey = JSON.stringify(b);
+  return aKey < bKey ? -1 : aKey > bKey ? 1 : 0;
+};
 const widthOf = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 // Automatic and saved rectangles share one phase grid: every left edge and top
 // is 4 + 8n. Saved points snap to the nearest such coordinate and stay hard
@@ -147,10 +154,12 @@ function buildScene(graph, options = {}) {
   }
 
   // Nets and their endpoint rows: which instance port a net reaches and whether
-  // that end drives or consumes it.
+  // that end drives or consumes it. Sort by name (and content for duplicate
+  // names) so the wire order never follows the backend array order.
   const nets = [];
   const netByName = new Map();
-  for (const raw of graph.nets ?? []) {
+  const rawNets = [...(graph.nets ?? [])].sort(byCanonical);
+  for (const raw of rawNets) {
     const net = {
       name: raw.name,
       dataType: raw.data_type,
@@ -166,7 +175,7 @@ function buildScene(graph, options = {}) {
   }
 
   // Module ports: rows on the left (inputs) and right (outputs) edges.
-  const ports = (graph.ports ?? []).map((raw) => {
+  const ports = [...(graph.ports ?? [])].sort(byCanonical).map((raw) => {
     if (!PORT_DIRECTIONS.includes(raw.direction)) unknown(`port ${raw.name}`, 'direction', raw.direction);
     return { name: raw.name, direction: raw.direction, width: widthOf(raw.bit_width), net: raw.name };
   });
@@ -175,7 +184,10 @@ function buildScene(graph, options = {}) {
   // two nets is reported and keeps its first net.
   const instances = (graph.instances ?? [])
     .map((raw, index) => ({ raw, index, name: raw.name, target: raw.target ?? null, parameters: raw.parameters ?? {}, source: raw.source ?? null, pins: new Map() }))
-    .sort((a, b) => byName(a, b) || a.index - b.index);
+    .sort((a, b) => {
+      const order = byCanonical(a.raw, b.raw);
+      return order || a.index - b.index;
+    });
   const instanceByName = new Map();
   for (const instance of instances) {
     if (instanceByName.has(instance.name)) {
@@ -232,7 +244,10 @@ function buildScene(graph, options = {}) {
       controls.push({ name, role, edge: edge ?? null, net: name });
     }
     return { raw, index, name: raw.name, kind: raw.kind, source: raw.source ?? null, domain, domainLabel: domainLabel(domain), domainSummary: domainSummary(domain), enables: raw.enables ?? [], pins, controls };
-  }).sort((a, b) => byName(a, b) || a.index - b.index);
+  }).sort((a, b) => {
+    const order = byCanonical(a.raw, b.raw);
+    return order || a.index - b.index;
+  });
 
   // Symbols: instances and blocks, one per element.
   const symbols = [];
@@ -251,8 +266,14 @@ function buildScene(graph, options = {}) {
       });
     } else {
       // No target graph: the endpoint rows still prove which ports exist and
-      // what they connect to. A port's width is the width of its net.
-      pins = known ? [...instance.pins.values()].map((pin) => ({ name: pin.name, direction: pin.direction, net: pin.net, width: netByName.get(pin.net)?.width ?? null })) : [];
+      // what they connect to. Pins use a canonical descending port-name order,
+      // never the order the backend listed the nets in. A port's width is the
+      // width of its net.
+      pins = known
+        ? [...instance.pins.values()]
+          .sort((a, b) => byName(b, a))
+          .map((pin) => ({ name: pin.name, direction: pin.direction, net: pin.net, width: netByName.get(pin.net)?.width ?? null }))
+        : [];
       problems.push(`instance ${instance.name}: target ${JSON.stringify(instance.target)} is not shown, only its connected pins are`);
     }
     symbols.push({
@@ -1370,10 +1391,307 @@ function fitToRoutes(scene, routed) {
   return routed;
 }
 
+// ---- route-aware layout recalculation -------------------------------
+// buildLayout(graph, options) -> { scene, routes }
+//
+// Places and routes exactly as buildScene/routes do, then uses the actual
+// routed geometry to try one automatic placement candidate. Each net's
+// horizontal runs give a length-weighted trunk height; each automatic symbol
+// or row takes the route-length-weighted median of the trunk heights its pins
+// reach and moves its target inside ALIGN_WINDOW. Automatic nodes only change
+// y (x, layer and size stay), and the candidate keeps the phase grid, the
+// 16 px gap and fixed points as hard constraints. The candidate is routed at
+// most once more and adopted only when its actual route score
+// [wire length, bends, visual segments] is strictly better than the baseline
+// and it does not send more nets through the global bottom channel; otherwise
+// the baseline scene and routes are returned unchanged.
+function weightedMedian(values) {
+  if (!values.length) return null;
+  const sorted = values.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const total = sorted.reduce((sum, pair) => sum + pair[1], 0);
+  let seen = 0;
+  for (const [value, weight] of sorted) {
+    seen += weight;
+    if (seen >= total / 2) return value;
+  }
+  return sorted[sorted.length - 1][0];
+}
+
+function segmentOverlap([from, to], [otherFrom, otherTo]) {
+  const horizontal = from.y === to.y && otherFrom.y === otherTo.y && from.y === otherFrom.y;
+  const vertical = from.x === to.x && otherFrom.x === otherTo.x && from.x === otherFrom.x;
+  if (!horizontal && !vertical) return null;
+  const axis = horizontal ? 'x' : 'y';
+  return Math.min(Math.max(from[axis], to[axis]), Math.max(otherFrom[axis], otherTo[axis]))
+    - Math.max(Math.min(from[axis], to[axis]), Math.min(otherFrom[axis], otherTo[axis]));
+}
+
+function visualSegments(segments) {
+  let count = 0;
+  let last = null;
+  for (const [from, to] of segments) {
+    if (from.x === to.x && from.y === to.y) continue;
+    if (last) {
+      const [previousFrom, previousTo] = last;
+      const horizontal = previousFrom.y === previousTo.y && previousTo.y === from.y && to.y === from.y;
+      const vertical = previousFrom.x === previousTo.x && previousTo.x === from.x && to.x === from.x;
+      if ((horizontal || vertical) && previousTo.x === from.x && previousTo.y === from.y) {
+        const axis = horizontal ? 'x' : 'y';
+        if ((previousTo[axis] - previousFrom[axis]) * (to[axis] - from[axis]) > 0) {
+          last = [previousFrom, to];
+          continue;
+        }
+      }
+    }
+    count += 1;
+    last = [from, to];
+  }
+  return count;
+}
+
+function routeScore(entries) {
+  let wireLength = 0;
+  let bends = 0;
+  let segments = 0;
+  for (const entry of entries) {
+    for (const [from, to] of entry.segments) wireLength += Math.abs(to.x - from.x) + Math.abs(to.y - from.y);
+    const count = visualSegments(entry.segments);
+    segments += count;
+    bends += Math.max(0, count - 1);
+  }
+  return [wireLength, bends, segments];
+}
+
+function scoreBetter(candidate, baseline) {
+  for (let index = 0; index < candidate.length; ++index) {
+    if (candidate[index] !== baseline[index]) return candidate[index] < baseline[index];
+  }
+  return false;
+}
+
+function bottomRouteCount(scene, entries) {
+  let floor = 0;
+  for (const symbol of scene.symbols ?? []) floor = Math.max(floor, symbol.y + symbol.height);
+  for (const row of scene.rows ?? []) floor = Math.max(floor, row.y + row.height);
+  const threshold = floor + MARGIN;
+  let count = 0;
+  for (const entry of entries) {
+    if (entry.segments.some(([from, to]) => from.y >= threshold || to.y >= threshold)) count += 1;
+  }
+  return count;
+}
+
+function layoutValid(scene, nodes) {
+  const symbols = scene.symbols ?? [];
+  const rows = scene.rows ?? [];
+  const onPhase = (value) => Number.isInteger(value) && (((value - PHASE) % GRID) + GRID) % GRID === 0;
+  for (const node of nodes) {
+    const item = node.item;
+    if (item.x !== node.x || (node.kind === 'symbol' ? item.width !== node.w || item.height !== node.h || item.layer !== node.layer : item.width2 !== node.w || item.height !== node.h)) return false;
+  }
+  for (const symbol of symbols) {
+    if (!onPhase(symbol.x) || !onPhase(symbol.y) || symbol.width % GRID !== 0 || symbol.height % GRID !== 0) return false;
+  }
+  for (const row of rows) {
+    if (!onPhase(row.x) || !onPhase(row.y) || row.width2 % GRID !== 0 || row.height % GRID !== 0) return false;
+  }
+  const boxes = [
+    ...symbols.map((symbol) => ({ x: symbol.x, y: symbol.y, w: symbol.width, h: symbol.height })),
+    ...rows.map((row) => ({ x: row.x, y: row.y, w: row.width2, h: row.height })),
+  ];
+  for (let i = 0; i < boxes.length; ++i) {
+    for (let j = i + 1; j < boxes.length; ++j) {
+      const a = boxes[i];
+      const b = boxes[j];
+      if (!(a.x < b.x + b.w && b.x < a.x + a.w)) continue;
+      if (Math.max(a.y - (b.y + b.h), b.y - (a.y + a.h)) < SYMBOL_GAP) return false;
+    }
+  }
+  return true;
+}
+
+function routeInvariantsHold(scene, entries) {
+  const symbols = scene.symbols ?? [];
+  const rows = scene.rows ?? [];
+  if (!Array.isArray(entries) || entries.length !== (scene.wires ?? []).length) return false;
+  const boxes = [
+    ...symbols.map((symbol) => ({ kind: 'symbol', key: symbol.key, x: symbol.x, y: symbol.y, width: symbol.width, height: symbol.height })),
+    ...rows.map((row) => ({ kind: 'row', key: row.key, x: row.x, y: row.y, width: row.width2, height: row.height })),
+  ];
+  for (let i = 0; i < entries.length; ++i) {
+    const entry = entries[i];
+    const ends = new Set(symbols.filter((symbol) => [...symbol.inPins, ...symbol.controls, ...symbol.outPins].some((pin) => pin.net === entry.net)).map((symbol) => symbol.key));
+    const rowEnds = new Set(rows.filter((row) => row.net === entry.net).map((row) => row.key));
+    for (const segment of entry.segments) {
+      const [from, to] = segment;
+      for (const box of boxes) {
+        if (box.kind === 'symbol' && ends.has(box.key)) continue;
+        if (box.kind === 'row' && rowEnds.has(box.key)) continue;
+        if (crossesBox(from, to, box)) return false;
+      }
+    }
+    for (let p = 0; p < entry.segments.length; ++p) {
+      for (let q = p + 1; q < entry.segments.length; ++q) {
+        const overlap = segmentOverlap(entry.segments[p], entry.segments[q]);
+        if (overlap !== null && overlap > 0) return false;
+      }
+    }
+    for (let j = i + 1; j < entries.length; ++j) {
+      const other = entries[j];
+      if (other.net === entry.net) continue;
+      for (const segment of entry.segments) {
+        for (const otherSegment of other.segments) {
+          const overlap = segmentOverlap(segment, otherSegment);
+          if (overlap !== null && overlap >= 0) return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+function buildLayout(graph, options = {}) {
+  const scene = buildScene(graph, options);
+  const baseline = api.routes(scene);
+  const baselineBottom = bottomRouteCount(scene, baseline);
+  const fixed = options.fixed ?? {};
+  const isFixed = (key) => {
+    const point = fixed[key];
+    return Boolean(point && Number.isFinite(point.x) && Number.isFinite(point.y));
+  };
+  const routesByNet = new Map();
+  for (const entry of baseline) {
+    const horizontal = [];
+    let length = 0;
+    for (const [from, to] of entry.segments) {
+      length += Math.abs(to.x - from.x) + Math.abs(to.y - from.y);
+      if (from.y === to.y) {
+        const run = Math.abs(to.x - from.x);
+        if (run > 0) horizontal.push([from.y, run]);
+      }
+    }
+    const trunk = weightedMedian(horizontal);
+    if (trunk !== null) routesByNet.set(entry.net, { trunk, length });
+  }
+  const nodes = [];
+  for (const symbol of scene.symbols ?? []) {
+    if (isFixed(symbol.key)) continue;
+    const values = [];
+    for (const pin of [...symbol.inPins, ...symbol.controls, ...symbol.outPins]) {
+      if (pin.net === null || pin.net === undefined) continue;
+      const stat = routesByNet.get(pin.net);
+      if (!stat) continue;
+      values.push([stat.trunk - pin.dy, stat.length || 1]);
+    }
+    nodes.push({ kind: 'symbol', item: symbol, key: symbol.key, x: symbol.x, y: symbol.y, w: symbol.width, h: symbol.height, layer: symbol.layer, target: weightedMedian(values) });
+  }
+  for (const row of scene.rows ?? []) {
+    if (isFixed(row.key)) continue;
+    const stat = routesByNet.get(row.net);
+    nodes.push({ kind: 'row', item: row, key: row.key, x: row.x, y: row.y, w: row.width2, h: row.height, target: stat ? stat.trunk - row.height / 2 : null });
+  }
+  if (!nodes.length) return { scene, routes: baseline };
+  const fixedBoxes = [];
+  for (const symbol of scene.symbols ?? []) if (isFixed(symbol.key)) fixedBoxes.push({ x: symbol.x, y: symbol.y, w: symbol.width, h: symbol.height });
+  for (const row of scene.rows ?? []) if (isFixed(row.key)) fixedBoxes.push({ x: row.x, y: row.y, w: row.width2, h: row.height });
+  const top = phaseUp(MARGIN);
+  for (const node of nodes) {
+    let low = top;
+    let high = Infinity;
+    for (const box of fixedBoxes) {
+      if (!(node.x < box.x + box.w && box.x < node.x + node.w)) continue;
+      if (box.y < node.y) low = Math.max(low, box.y + box.h + SYMBOL_GAP);
+      else if (box.y > node.y) high = Math.min(high, box.y - SYMBOL_GAP - node.h);
+    }
+    if (low > high) return { scene, routes: baseline };
+    const target = node.target === null ? node.y : node.target;
+    node.low = low;
+    node.high = high;
+    node.y2 = Math.min(Math.max(snapPhase(Math.min(Math.max(target, node.y - ALIGN_WINDOW), node.y + ALIGN_WINDOW)), low), high);
+  }
+  const groups = [];
+  const grouped = new Set();
+  for (const node of nodes) {
+    if (grouped.has(node)) continue;
+    const group = [];
+    const queue = [node];
+    grouped.add(node);
+    while (queue.length) {
+      const current = queue.pop();
+      group.push(current);
+      for (const other of nodes) {
+        if (grouped.has(other)) continue;
+        if (current.x < other.x + other.w && other.x < current.x + current.w) {
+          grouped.add(other);
+          queue.push(other);
+        }
+      }
+    }
+    groups.push(group);
+  }
+  for (const group of groups) {
+    group.sort((a, b) => a.y - b.y || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    for (let index = 1; index < group.length; ++index) {
+      const before = group[index - 1];
+      group[index].y2 = Math.max(group[index].y2, before.y2 + before.h + SYMBOL_GAP);
+    }
+    for (let index = group.length - 1; index >= 0; --index) {
+      const node = group[index];
+      let cap = node.high;
+      if (index + 1 < group.length) cap = Math.min(cap, group[index + 1].y2 - SYMBOL_GAP - node.h);
+      node.y2 = Math.min(node.y2, cap);
+      if (node.y2 < node.low) return { scene, routes: baseline };
+    }
+  }
+  let moved = false;
+  for (const node of nodes) {
+    if (node.y2 === node.y) continue;
+    node.item.y = node.y2;
+    moved = true;
+  }
+  if (!moved) return { scene, routes: baseline };
+  if (!layoutValid(scene, nodes)) {
+    for (const node of nodes) node.item.y = node.y;
+    return { scene, routes: baseline };
+  }
+  const width = scene.width;
+  const height = scene.height;
+  const baselineScore = routeScore(baseline);
+  let candidate = null;
+  try {
+    candidate = api.routes(scene);
+  } catch {
+    candidate = null;
+  }
+  if (!candidate
+    || bottomRouteCount(scene, candidate) > baselineBottom
+    || !routeInvariantsHold(scene, candidate)
+    || !scoreBetter(routeScore(candidate), baselineScore)) {
+    for (const node of nodes) node.item.y = node.y;
+    refreshWireEnds(scene);
+    scene.width = width;
+    scene.height = height;
+    return { scene, routes: baseline };
+  }
+  for (const node of nodes) {
+    const item = node.item;
+    if (node.kind === 'symbol') {
+      for (const pin of [...item.inPins, ...item.controls, ...item.outPins]) pin.point = { x: item.x + pin.dx, y: item.y + pin.dy };
+    } else {
+      item.point = { x: item.direction === 'input' ? item.x + item.width2 : item.x, y: item.y + item.height / 2 };
+    }
+    if (item.anchor) {
+      item.anchor.x = item.x;
+      item.anchor.y = item.y;
+    }
+  }
+  return { scene, routes: candidate };
+}
+
 // The page gets one global; the extension host (src/preview.js) requires the
 // same file, so the variant key that picks a target graph is one function, not
 // two copies that could drift.
-const api = { GRID, snapPhase, buildScene, routes, domainKey, domainLabel, domainSummary, variantKey };
+const api = { GRID, snapPhase, buildScene, buildLayout, routes, domainKey, domainLabel, domainSummary, variantKey };
 if (typeof module === 'object' && module && module.exports) module.exports = api;
 if (typeof window !== 'undefined') window.LiveSchematicScene = api;
 })();

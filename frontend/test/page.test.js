@@ -56,6 +56,44 @@ const render = (target, graph, options = {}) => target.send({
   notices: options.notices ?? [],
 });
 
+// A graph whose base layout has a real route-feedback move: with input port p
+// fixed below its automatic row, buildLayout moves an automatic node's y to
+// straighten p's and q's wires. The page tests use it to prove the preview
+// draws buildLayout's scene rather than the base buildScene one, and that a
+// drag reroutes only the moved item.
+function feedbackGraph() {
+  const block = (name, reads, writes) => ({
+    name,
+    kind: 'assign',
+    domain_id: null,
+    enables: [],
+    accesses: [...reads.map((net) => ({ net, role: 'read' })), ...writes.map((net) => ({ net, role: 'write' }))],
+    source: null,
+  });
+  return {
+    name: 'feedback',
+    parameters: {},
+    ports: [['p', 'input'], ['q', 'input'], ['o0', 'output'], ['o1', 'output']]
+      .map(([name, direction]) => ({ name, direction, bit_width: 1 })),
+    instances: [],
+    domains: [],
+    logic_blocks: [],
+    nets: ['p', 'q', 'n0', 'n1', 'o0', 'o1']
+      .map((name) => ({ name, data_type: 'logic', bit_width: 1, endpoints: [] })),
+    blocks: [
+      block('a', ['p'], ['n0', 'n1']),
+      block('b', ['q', 'n0'], ['o0']),
+      block('c', ['n1'], ['o1']),
+    ],
+  };
+}
+
+function feedbackFixed(app, graph) {
+  const probe = app.scene.buildScene(graph);
+  const row = probe.rows.find((candidate) => candidate.key === 'port:p');
+  return { 'port:p': { x: row.x, y: row.y + 48 } };
+}
+
 test('the page loads and asks the host for the first render', () => {
   const { page: app } = page();
   assert.deepEqual(plain(app.posted), [{ type: 'ready' }], 'a page that throws before this never posts ready');
@@ -107,7 +145,7 @@ test('a render draws the grid, the symbols, the ports and the arrows', () => {
   assert.ok(all(diagram).filter((element) => String(element.getAttribute('class') ?? '').includes('port-dot')).length >= 4);
   // Wires: orthogonal segments with an arrowhead at each consumer.
   const lines = all(diagram).filter((element) => element.getAttribute('class') === 'wire-line');
-  assert.equal(lines.length, app.scene.routes(app.scene.buildScene(fixture('top'), { targets: [fixture('leaf')] })).length);
+  assert.equal(lines.length, app.scene.buildLayout(fixture('top'), { targets: [fixture('leaf')], fixed: {} }).routes.length);
   for (const line of lines) {
     for (const [, from, to] of line.getAttribute('d').matchAll(/M([\d.-]+) ([\d.-]+)L([\d.-]+) ([\d.-]+)/g)) {
       // Every drawn segment is horizontal or vertical: the path grammar makes
@@ -145,7 +183,7 @@ test('a block that reads and writes one net is drawn with both pins', () => {
   assert.equal(hasClass(symbol[0], 'badge').length, 1, 'an enable is a badge');
   assert.match(symbol[0].textContent, /EN en/);
   assert.equal(hasClass(symbol[0], 'port-dot').length, 2, 'one read pin and one write pin');
-  assert.equal(app.scene.routes(app.scene.buildScene(graph))[0].segments.length >= 3, true);
+  assert.equal(app.scene.buildLayout(graph, { fixed: {} }).routes[0].segments.length >= 3, true);
 });
 
 test('port rows render at ROW_HEIGHT 24 with centers on the 8px grid', () => {
@@ -153,10 +191,10 @@ test('port rows render at ROW_HEIGHT 24 with centers on the 8px grid', () => {
   const graph = fixture('top');
   const targets = [fixture('leaf')];
   render(app, graph, { targets });
-  const built = app.scene.buildScene(graph, { targets });
+  const built = app.scene.buildLayout(graph, { targets, fixed: {} });
   const diagram = app.$('diagram');
-  assert.ok(built.rows.length > 0);
-  for (const row of built.rows) {
+  assert.ok(built.scene.rows.length > 0);
+  for (const row of built.scene.rows) {
     assert.equal(row.height, 24, `${row.key} scene row height is 24`);
     assert.ok(onPhase(row.x) && onPhase(row.y), `${row.key} top-left is on 4+8n`);
     assert.equal((row.y + row.height / 2) % GRID, 0, `${row.key} port center y is on the 8px grid`);
@@ -175,9 +213,9 @@ test('symbol pins start below the title and subtitle text', () => {
   const graph = fixture('top');
   const targets = [fixture('leaf')];
   render(app, graph, { targets });
-  const built = app.scene.buildScene(graph, { targets });
+  const built = app.scene.buildLayout(graph, { targets, fixed: {} });
   const diagram = app.$('diagram');
-  for (const symbol of built.symbols) {
+  for (const symbol of built.scene.symbols) {
     const pins = [...symbol.inPins, ...symbol.controls, ...symbol.outPins];
     if (!pins.length) continue;
     const group = byAttribute(diagram, 'data-key', symbol.key)[0];
@@ -198,7 +236,7 @@ test('long pin labels are cut to half the box and keep their full name as a titl
   const { page: app } = page();
   const graph = fixture('fpnew_top');
   render(app, graph);
-  const built = app.scene.buildScene(graph);
+  const built = app.scene.buildLayout(graph, { fixed: {} });
   const diagram = app.$('diagram');
   // The page cuts pin labels by the declared 10.5 px font advance (5.6 px per
   // character). Input and output labels share a row, so each side only gets
@@ -206,7 +244,7 @@ test('long pin labels are cut to half the box and keep their full name as a titl
   const ADVANCE = 5.6;
   const SLACK = 18;
   const truncated = { input: 0, output: 0 };
-  for (const symbol of built.symbols) {
+  for (const symbol of built.scene.symbols) {
     const pins = [...symbol.inPins, ...symbol.controls, ...symbol.outPins];
     if (!pins.length) continue;
     const group = byAttribute(diagram, 'data-key', symbol.key)[0];
@@ -332,7 +370,7 @@ test('dragging a symbol snaps it to the grid and posts one move', () => {
   diagram.releasePointerCapture = (id) => released.push(id);
   const symbol = byAttribute(diagram, 'data-key', 'instance:u_named')[0];
   const body = all(symbol).find((element) => element.getAttribute('class') === 'body');
-  const before = app.scene.buildScene(fixture('top'), { targets: [fixture('leaf')] }).symbols.find((item) => item.key === 'instance:u_named');
+  const before = app.scene.buildLayout(fixture('top'), { targets: [fixture('leaf')], fixed: {} }).scene.symbols.find((item) => item.key === 'instance:u_named');
   app.pointer('pointerdown', body, { clientX: 100, clientY: 100, pointerId: 1 });
   app.pointer('pointermove', body, { clientX: 143, clientY: 137 });
   app.pointer('pointerup', body, { pointerId: 1 });
@@ -367,7 +405,7 @@ test('dragging a port row snaps it to 4+8n and posts one move', () => {
   const released = [];
   diagram.setPointerCapture = (id) => captured.push(id);
   diagram.releasePointerCapture = (id) => released.push(id);
-  const row = app.scene.buildScene(graph, { targets }).rows[0];
+  const row = app.scene.buildLayout(graph, { targets, fixed: {} }).scene.rows[0];
   const group = byAttribute(diagram, 'data-key', row.key)[0];
   assert.ok(group, `${row.key} is drawn`);
   const body = all(group).find((element) => element.getAttribute('class') === 'body');
@@ -532,4 +570,88 @@ test('interaction before the first render is ignored, not a crash', () => {
   app.$('retry').dispatch('click');
   app.$('refresh').dispatch('click');
   assert.deepEqual(app.posted.filter((message) => message.type === 'refresh').length, 2);
+});
+
+test('the page draws buildLayout\'s scene and a drag reroutes only the moved item', () => {
+  const { page: app } = page();
+  const graph = feedbackGraph();
+  const nodes = feedbackFixed(app, graph);
+  render(app, graph, { layout: { nodes, foreign: false, reason: 'ours' } });
+  const diagram = app.$('diagram');
+  const expected = app.scene.buildLayout(graph, { fixed: nodes });
+  const baseline = app.scene.buildScene(graph, { fixed: nodes });
+  const pathOf = (segments) => segments.map(([from, to]) => `M${from.x} ${from.y}L${to.x} ${to.y}`).join('');
+  const transformOf = (key) => byAttribute(diagram, 'data-key', key)[0].getAttribute('transform');
+  const lineOf = (net) => {
+    const group = byAttribute(diagram, 'data-net', net)[0];
+    assert.ok(group, `net ${net} is drawn`);
+    return all(group).find((element) => element.getAttribute('class') === 'wire-line');
+  };
+
+  // The drawn boxes are buildLayout's positions, not the base buildScene ones.
+  for (const symbol of expected.scene.symbols) {
+    const group = byAttribute(diagram, 'data-key', symbol.key)[0];
+    assert.ok(group, `${symbol.key} is drawn`);
+    assert.equal(group.getAttribute('transform'), `translate(${symbol.x} ${symbol.y})`, `${symbol.key} is at buildLayout's point`);
+  }
+  for (const row of expected.scene.rows) {
+    const group = byAttribute(diagram, 'data-key', row.key)[0];
+    assert.ok(group, `${row.key} is drawn`);
+    assert.equal(group.getAttribute('transform'), `translate(${row.x} ${row.y})`, `${row.key} is at buildLayout's point`);
+  }
+  const moved = [...expected.scene.symbols, ...expected.scene.rows].filter((node) => {
+    const original = [...baseline.symbols, ...baseline.rows].find((candidate) => candidate.key === node.key);
+    return original && original.y !== node.y;
+  });
+  assert.ok(moved.length > 0, 'the synthetic graph feeds routes back into an automatic y');
+  for (const node of moved) {
+    const original = [...baseline.symbols, ...baseline.rows].find((candidate) => candidate.key === node.key);
+    assert.equal(transformOf(node.key), `translate(${node.x} ${node.y})`, `${node.key} is drawn at the moved point`);
+    assert.notEqual(transformOf(node.key), `translate(${original.x} ${original.y})`, `${node.key} is not drawn at the base buildScene point`);
+  }
+  // Every drawn wire is the buildLayout route over those boxes.
+  for (const entry of expected.routes) {
+    assert.equal(lineOf(entry.net).getAttribute('d'), pathOf(entry.segments), `net ${entry.net} follows buildLayout's route`);
+  }
+
+  // Drag one moved automatic node. Only it moves; the saved path reroutes
+  // with routes(scene) and never re-runs the automatic layout on the others.
+  const target = moved[0];
+  const body = all(byAttribute(diagram, 'data-key', target.key)[0]).find((element) => element.getAttribute('class') === 'body');
+  const before = Object.fromEntries(all(diagram)
+    .filter((element) => element.getAttribute('data-key'))
+    .map((element) => [element.getAttribute('data-key'), element.getAttribute('transform')]));
+  app.pointer('pointerdown', body, { clientX: 100, clientY: 100, pointerId: 1 });
+  app.pointer('pointermove', body, { clientX: 143, clientY: 137 });
+  app.pointer('pointerup', body, { pointerId: 1 });
+  const moves = app.posted.filter((message) => message.type === 'move');
+  assert.equal(moves.length, 1, 'one move is posted for the drag');
+  assert.equal(moves[0].key, target.key);
+
+  const dragged = app.scene.buildLayout(graph, { fixed: nodes });
+  const item = target.key.startsWith('port:')
+    ? dragged.scene.rows.find((row) => row.key === target.key)
+    : dragged.scene.symbols.find((symbol) => symbol.key === target.key);
+  assert.ok(item, `${target.key} exists in the dragged scene`);
+  item.x = moves[0].x;
+  item.y = moves[0].y;
+  const draggedRoutes = app.scene.routes(dragged.scene);
+  for (const symbol of dragged.scene.symbols) {
+    assert.equal(transformOf(symbol.key), `translate(${symbol.x} ${symbol.y})`, `${symbol.key} is at the dragged scene point`);
+  }
+  for (const row of dragged.scene.rows) {
+    assert.equal(transformOf(row.key), `translate(${row.x} ${row.y})`, `${row.key} is at the dragged scene point`);
+  }
+  for (const [key, transform] of Object.entries(before)) {
+    if (key === target.key) continue;
+    assert.equal(transformOf(key), transform, `${key} keeps its point when the drag only reroutes`);
+  }
+  assert.notEqual(transformOf(target.key), before[target.key], 'the dragged symbol moved');
+  for (const entry of draggedRoutes) {
+    assert.equal(
+      lineOf(entry.net).getAttribute('d'),
+      pathOf(entry.segments),
+      `net ${entry.net} is rerouted from routes(scene) after the drag`,
+    );
+  }
 });

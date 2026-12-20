@@ -6,7 +6,7 @@
 // webview's CSP without inline handlers. The two collaborators come from
 // scene.js, which is loaded first:
 //
-//   window.LiveSchematicScene.buildScene(graph, { targets, fixed }) -> scene
+//   window.LiveSchematicScene.buildLayout(graph, { targets, fixed }) -> { scene, routes }
 //   window.LiveSchematicScene.routes(scene) -> [{ net, weight, segments, ... }]
 //
 // Host -> page: { type: 'render', graph, targets, layout, notices }
@@ -354,8 +354,9 @@
     }
 
     function rebuild() {
-      state.scene = window.LiveSchematicScene.buildScene(state.graph, { targets: state.targets, fixed: state.layout.nodes });
-      state.routes = window.LiveSchematicScene.routes(state.scene);
+      const layout = window.LiveSchematicScene.buildLayout(state.graph, { targets: state.targets, fixed: state.layout.nodes });
+      state.scene = layout.scene;
+      state.routes = layout.routes;
     }
 
     // ---- host messages ---------------------------------------------------
