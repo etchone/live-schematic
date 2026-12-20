@@ -216,12 +216,14 @@ test('a move from the page is written to that variant\'s layout document', async
   try {
     await fake.run('liveSchematic.openPreview');
     const panel = panelOf(fake);
+    // The page normally sends a snapped point; the layout layer also snaps
+    // input from older writers: 240 -> 244 and 160 -> 164 on the 4+8n grid.
     panel.receive({ type: 'move', key: 'instance:u_named', x: 240, y: 160 });
     await new Promise((resolve) => setImmediate(resolve));
     const write = server.calls.find((call) => call.method === 'PUT');
     assert.ok(write, 'the drag reached the backend');
     assert.match(write.url, /\/api\/modules\/top\/layout$/);
-    assert.deepEqual(JSON.parse(write.body), { 'liveSchematic.preview': { version: 1, nodes: { 'instance:u_named': { x: 240, y: 160 } } } });
+    assert.deepEqual(JSON.parse(write.body), { 'liveSchematic.preview': { version: 1, nodes: { 'instance:u_named': { x: 244, y: 164 } } } });
     assert.ok(types(panel).includes('status'), 'the save is announced to the page');
   } finally {
     restore();

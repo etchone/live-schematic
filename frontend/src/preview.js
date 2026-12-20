@@ -170,8 +170,9 @@ class PreviewModel {
         }
         const document = withPoint(current.document, key, x, y);
         await this.client.putLayout(module, parameters, document);
-        this.layout = { ...readLayout(document), document };
-        this.onStatus(`Saved ${key} at ${Math.round(x)}, ${Math.round(y)}.`);
+        this.layout = readLayout(document);
+        const point = this.layout.nodes[key];
+        this.onStatus(`Saved ${key} at ${point.x}, ${point.y}.`);
         return { written: true };
       } catch (error) {
         this.onStatus(`Position not saved: ${error.message}`);

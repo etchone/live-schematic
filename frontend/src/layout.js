@@ -1,5 +1,7 @@
 'use strict';
 
+const { snapPhase } = require('../media/scene');
+
 // The preview's part of a layout document. A document is opaque to the backend,
 // so the preview keeps its own data in one namespaced key and carries every
 // other key through untouched:
@@ -39,7 +41,7 @@ function readLayout(stored) {
   const nodes = {};
   for (const [key, point] of Object.entries(isObject(unit.nodes) ? unit.nodes : {})) {
     if (!NODE_KEY.test(key) || !isObject(point) || !finite(point.x) || !finite(point.y)) continue;
-    nodes[key] = { x: point.x, y: point.y };
+    nodes[key] = { x: snapPhase(point.x), y: snapPhase(point.y) };
   }
   return { document: structuredClone(stored), nodes, foreign: false, reason: 'ours' };
 }
@@ -51,7 +53,7 @@ function withPoint(document, key, x, y) {
   if (!finite(x) || !finite(y)) throw new Error(`not a point: ${JSON.stringify({ x, y })}`);
   const copy = structuredClone(document ?? emptyDocument());
   const unit = isObject(copy[KEY]) ? copy[KEY] : { version: VERSION };
-  const nodes = { ...(isObject(unit.nodes) ? unit.nodes : {}), [key]: { x: Math.round(x), y: Math.round(y) } };
+  const nodes = { ...(isObject(unit.nodes) ? unit.nodes : {}), [key]: { x: snapPhase(x), y: snapPhase(y) } };
   copy[KEY] = { ...unit, version: VERSION, nodes };
   return copy;
 }

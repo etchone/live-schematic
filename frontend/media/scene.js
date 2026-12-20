@@ -8,18 +8,26 @@
 (function () {
 'use strict';
 
+const GRID = 8;
+const PHASE = 4;
 const MARGIN = 32;
-const COLUMN_STEP = 236;
+const COLUMN_STEP = 312;
 const SYMBOL_WIDTH = 176;
-const PIN_TOP = 34;
-const PIN_ROW = 18;
-const SYMBOL_GAP = 22;
+const PIN_TOP = 44;
+const PIN_ROW = 16;
+const SYMBOL_GAP = 16;
 const ROW_WIDTH = 128;
-const ROW_HEIGHT = 26;
+const ROW_HEIGHT = 24;
 const STUB = 12;
+const ALIGN_WINDOW = SYMBOL_GAP + PIN_ROW * 4;
 
 const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 const widthOf = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+// Automatic and saved rectangles share one phase grid: every left edge and top
+// is 4 + 8n. Saved points snap to the nearest such coordinate and stay hard
+// constraints afterwards.
+const snapPhase = (value) => PHASE + Math.round((value - PHASE) / GRID) * GRID;
+const phaseUp = (value) => PHASE + Math.ceil((value - PHASE) / GRID) * GRID;
 
 // A value the frontend does not know would silently lose information (an
 // enable, a domain, a direction), so it is reported with its location and the
@@ -381,68 +389,16 @@ function buildScene(graph, options = {}) {
   // automatic nodes flow around them, never the other way round. Every box
   // takes the first free slot of its column, scanning down from the top, so
   // two automatic boxes can never overlap and the result is deterministic.
-  const xOf = (column) => MARGIN + column * COLUMN_STEP;
+  const xOf = (column) => MARGIN + PHASE + ROW_WIDTH + COLUMN_STEP - SYMBOL_WIDTH + (column - 1) * COLUMN_STEP;
   const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   const pointOf = (key) => {
     const point = fixed[key];
-    return point && Number.isFinite(point.x) && Number.isFinite(point.y) ? point : null;
+    return point && Number.isFinite(point.x) && Number.isFinite(point.y)
+      ? { x: snapPhase(point.x), y: snapPhase(point.y) }
+      : null;
   };
-  const taken = [];
-  for (const symbol of symbols) {
-    symbol.width = SYMBOL_WIDTH;
-    const inputs = symbol.pins.filter((pin) => pin.direction !== 'output').length + symbol.controls.length;
-    const outputs = symbol.pins.filter((pin) => pin.direction === 'output').length;
-    // A block with enables keeps one extra row for the badge, so the badge
-    // never sits on a pin or a label.
-    symbol.height = PIN_TOP + Math.max(inputs, outputs, 1) * PIN_ROW + 12 + (symbol.enables.length ? 18 : 0);
-    const at = pointOf(symbol.key);
-    if (at) taken.push({ key: symbol.key, x: at.x, y: at.y, w: symbol.width, h: symbol.height });
-  }
-  for (const row of rows) {
-    row.width2 = ROW_WIDTH;
-    row.height = ROW_HEIGHT;
-    const at = pointOf(row.key);
-    if (at) taken.push({ key: row.key, x: at.x, y: at.y, w: ROW_WIDTH, h: ROW_HEIGHT });
-  }
-  const freeSlot = (x, w, h, own) => {
-    let y = MARGIN;
-    for (;;) {
-      const box = { x, y, w, h };
-      const hit = taken.find((other) => other.key !== own && overlaps(box, other));
-      if (!hit) return { x, y };
-      y = hit.y + hit.h + SYMBOL_GAP;
-    }
-  };
-  let rightmost = MARGIN;
-  for (const symbol of symbols) {
-    const x = xOf(symbol.layer);
-    symbol.anchor = freeSlot(x, symbol.width, symbol.height, symbol.key);
-    const at = pointOf(symbol.key);
-    symbol.x = at ? at.x : symbol.anchor.x;
-    symbol.y = at ? at.y : symbol.anchor.y;
-    if (!at) taken.push({ key: symbol.key, x: symbol.x, y: symbol.y, w: symbol.width, h: symbol.height });
-    rightmost = Math.max(rightmost, symbol.x + symbol.width);
-  }
-  const rightX = Math.max(rightmost, xOf(1)) + MARGIN;
-  rows.sort((a, b) => (a.direction === b.direction ? byName(a, b) : a.direction === 'input' ? -1 : 1));
-  for (const row of rows) {
-    const x = row.direction === 'input' ? MARGIN : rightX;
-    row.anchor = freeSlot(x, ROW_WIDTH, ROW_HEIGHT, row.key);
-    const at = pointOf(row.key);
-    row.x = at ? at.x : row.anchor.x;
-    row.y = at ? at.y : row.anchor.y;
-    if (!at) taken.push({ key: row.key, x: row.x, y: row.y, w: ROW_WIDTH, h: ROW_HEIGHT });
-    rightmost = Math.max(rightmost, row.x + ROW_WIDTH);
-  }
-  let bottom = MARGIN * 2;
-  for (const item of taken) bottom = Math.max(bottom, item.y + item.h);
-  // The feedback channel drops below every box, so the canvas keeps room for
-  // it: the same channel `routes` derives from the drawn boxes.
-  if (feedbackNets.size) bottom += MARGIN;
-
-  // Pins: data pins in declaration order on the left, then control pins; the
-  // outputs on the right. A point is relative to the symbol so a moved symbol
-  // keeps its wires.
+  // Pin rows are needed before placement: vertical alignment follows the real
+  // row of the pin a data edge connects to.
   for (const symbol of symbols) {
     symbol.inPins = symbol.pins.filter((pin) => pin.direction !== 'output');
     symbol.outPins = symbol.pins.filter((pin) => pin.direction === 'output');
@@ -452,9 +408,381 @@ function buildScene(graph, options = {}) {
     });
     symbol.controls = symbol.controls.map((control, index) => ({ ...control, dx: 0, dy: PIN_TOP + (symbol.inPins.length + index) * PIN_ROW }));
     symbol.outPins.forEach((pin, index) => {
-      pin.dx = symbol.width;
+      pin.dx = symbol.width ?? SYMBOL_WIDTH;
       pin.dy = PIN_TOP + index * PIN_ROW;
     });
+  }
+  for (const row of rows) {
+    row.width2 = ROW_WIDTH;
+    row.height = ROW_HEIGHT;
+  }
+  rows.sort((a, b) => (a.direction === b.direction ? byName(a, b) : a.direction === 'input' ? -1 : 1));
+
+  // Cross-layer data edges between symbols. Control pins are deliberately not
+  // here, and an edge inside one SCC is feedback rather than a column relation.
+  const dataEdges = [];
+  const neighbors = new Map(symbols.map((symbol) => [symbol.key, new Set()]));
+  const incident = new Map(symbols.map((symbol) => [symbol.key, []]));
+  for (const pair of pairs) {
+    const from = symbolByKey.get(pair.driver);
+    const to = symbolByKey.get(pair.consumer);
+    if (!from || !to || from.layer === to.layer) continue;
+    const fromPin = from.outPins.find((pin) => pin.net === pair.net);
+    const toPin = to.inPins.find((pin) => pin.net === pair.net);
+    if (!fromPin || !toPin) continue;
+    const edge = { from, to, fromPin, toPin, net: pair.net };
+    dataEdges.push(edge);
+    neighbors.get(from.key).add(to.key);
+    neighbors.get(to.key).add(from.key);
+    incident.get(from.key).push(edge);
+    incident.get(to.key).push(edge);
+  }
+
+  // Barycentre sweeps, left to right and right to left, put each layer in an
+  // order that follows its neighbours. Ties keep the previous order, and then
+  // the key, so the geometry does not depend on the backend's array order.
+  const layerNumbers = [...new Set(symbols.map((symbol) => symbol.layer))].sort((a, b) => a - b);
+  const orders = new Map(layerNumbers.map((layer) => [layer, symbols.filter((symbol) => symbol.layer === layer)]));
+  const position = new Map();
+  const reindex = (layer, list) => {
+    orders.set(layer, list);
+    list.forEach((symbol, index) => position.set(symbol.key, index));
+  };
+  for (const layer of layerNumbers) reindex(layer, orders.get(layer).slice());
+  const reorder = (direction) => {
+    let changed = false;
+    const sequence = direction > 0 ? layerNumbers : [...layerNumbers].reverse();
+    for (const layer of sequence) {
+      const current = orders.get(layer);
+      const scored = current.map((symbol, index) => {
+        const scores = [...neighbors.get(symbol.key)]
+          .filter((key) => (direction > 0 ? symbolByKey.get(key).layer < layer : symbolByKey.get(key).layer > layer))
+          .sort()
+          .map((key) => position.get(key));
+        return { symbol, index, score: scores.length ? scores.reduce((sum, value) => sum + value, 0) / scores.length : index };
+      });
+      scored.sort((a, b) => a.score - b.score || a.index - b.index || (a.symbol.key < b.symbol.key ? -1 : a.symbol.key > b.symbol.key ? 1 : 0));
+      if (scored.some((entry, index) => entry.symbol !== current[index])) {
+        reindex(layer, scored.map((entry) => entry.symbol));
+        changed = true;
+      }
+    }
+    return changed;
+  };
+  for (let pass = 0; pass < 2; ++pass) {
+    const forward = reorder(1);
+    const backward = reorder(-1);
+    if (!forward && !backward) break;
+  }
+
+  const fixedBoxes = [];
+  const taken = [];
+  for (const symbol of symbols) {
+    symbol.width = SYMBOL_WIDTH;
+    const inputs = symbol.inPins.length + symbol.controls.length;
+    const outputs = symbol.outPins.length;
+    // A block with enables keeps one extra row for the badge, so the badge
+    // never sits on a pin or a label.
+    const height = PIN_TOP + Math.max(inputs, outputs, 1) * PIN_ROW + 12 + (symbol.enables.length ? 18 : 0);
+    // Round up to the grid so every box height is a multiple of 8 and its
+    // bottom stays on the phase grid.
+    symbol.height = Math.ceil(height / GRID) * GRID;
+    const at = pointOf(symbol.key);
+    if (at) {
+      const box = { key: symbol.key, x: at.x, y: at.y, w: symbol.width, h: symbol.height };
+      fixedBoxes.push(box);
+      taken.push(box);
+    }
+  }
+  for (const row of rows) {
+    const at = pointOf(row.key);
+    if (at) {
+      const box = { key: row.key, x: at.x, y: at.y, w: ROW_WIDTH, h: ROW_HEIGHT };
+      fixedBoxes.push(box);
+      taken.push(box);
+    }
+  }
+  // Automatic nodes start at the first phase coordinate below the margin and
+  // every collision step stays on that grid.
+  const nodeTop = phaseUp(MARGIN);
+  // Rank automatic symbols inside their column by the y-span of every net,
+  // including port rows and every pin of a shared tree. A high fan-out net
+  // spans once, not once per symbol pair. Insertion moves keep the current
+  // order as the starting point; fixed boxes, columns, layers, the phase grid
+  // and the 16 px gap are hard constraints.
+  let rowRight = xOf(1);
+  const boxOfSymbol = new Map(symbols.map((symbol) => {
+    const at = pointOf(symbol.key);
+    const box = { x: at ? at.x : xOf(symbol.layer), w: symbol.width, h: symbol.height };
+    rowRight = Math.max(rowRight, box.x + box.w);
+    return [symbol.key, box];
+  }));
+  rowRight = Math.max(rowRight, xOf(1)) + GRID * 12;
+  const fixedKeys = new Set(fixedBoxes.map((box) => box.key));
+  const fixedPlaced = fixedBoxes.map((box) => ({ ...box }));
+  const slotIn = (placed, x, w, h, own) => {
+    let y = nodeTop;
+    for (;;) {
+      const box = { x, y, w, h };
+      const hit = placed.find((other) => other.key !== own && overlaps(box, other));
+      if (!hit) return y;
+      y = phaseUp(hit.y + hit.h + SYMBOL_GAP);
+    }
+  };
+  const spanScore = (order) => {
+    const fixedRowKeys = new Set(rows.filter((row) => pointOf(row.key)).map((row) => row.key));
+    const placed = fixedPlaced.slice();
+    const yByKey = new Map(fixedPlaced.map((box) => [box.key, box.y]));
+    for (let index = 0; index < layerNumbers.length; ++index) {
+      for (const symbol of order[index]) {
+        if (fixedKeys.has(symbol.key)) continue;
+        const box = boxOfSymbol.get(symbol.key);
+        const y = slotIn(placed, box.x, box.w, box.h, symbol.key);
+        yByKey.set(symbol.key, y);
+        placed.push({ key: symbol.key, x: box.x, y, w: box.w, h: box.h });
+      }
+    }
+    // Auto rows follow the same target and collision rules as the real layout,
+    // using the candidate symbol anchors above and keeping fixed rows put.
+    const rowTaken = [];
+    for (const symbol of symbols) {
+      const box = boxOfSymbol.get(symbol.key);
+      const y = yByKey.get(symbol.key);
+      rowTaken.push({ key: symbol.key, x: box.x, y, w: box.w, h: box.h });
+    }
+    for (const box of fixedPlaced) {
+      if (fixedRowKeys.has(box.key)) rowTaken.push(box);
+    }
+    for (const direction of ['input', 'output']) {
+      const pending = rows
+        .filter((row) => row.direction === direction && !fixedKeys.has(row.key))
+        .map((row) => {
+          const pinYs = [];
+          for (const symbol of symbols) {
+            for (const pin of [...symbol.inPins, ...symbol.controls, ...symbol.outPins]) {
+              if (pin.net === row.net) pinYs.push(yByKey.get(symbol.key) + pin.dy);
+            }
+          }
+          pinYs.sort((a, b) => a - b);
+          const target = pinYs.length
+            ? snapPhase(pinYs[Math.floor((pinYs.length - 1) / 2)] - ROW_HEIGHT / 2)
+            : nodeTop;
+          return { row, target };
+        });
+      pending.sort((a, b) => a.target - b.target
+        || byName(a.row, b.row)
+        || (a.row.key < b.row.key ? -1 : a.row.key > b.row.key ? 1 : 0));
+      for (const { row, target } of pending) {
+        const x = direction === 'input' ? MARGIN + PHASE : rowRight;
+        let y = Math.max(nodeTop, target);
+        for (;;) {
+          const box = { x, y, w: ROW_WIDTH, h: ROW_HEIGHT };
+          const hit = rowTaken.find((other) => other.key !== row.key
+            && box.x < other.x + other.w && other.x < box.x + box.w
+            && y + box.h + SYMBOL_GAP > other.y && y < other.y + other.h + SYMBOL_GAP);
+          if (!hit) break;
+          y = phaseUp(hit.y + hit.h + SYMBOL_GAP);
+        }
+        yByKey.set(row.key, y);
+        rowTaken.push({ key: row.key, x, y, w: ROW_WIDTH, h: ROW_HEIGHT });
+      }
+    }
+    const spans = new Map();
+    const add = (net, y) => {
+      if (!net) return;
+      const range = spans.get(net);
+      if (!range) spans.set(net, [y, y]);
+      else if (y < range[0]) range[0] = y;
+      else if (y > range[1]) range[1] = y;
+    };
+    for (const symbol of symbols) {
+      const y = yByKey.get(symbol.key);
+      for (const pin of [...symbol.inPins, ...symbol.controls, ...symbol.outPins]) add(pin.net, y + pin.dy);
+    }
+    for (const row of rows) add(row.net, yByKey.get(row.key) + ROW_HEIGHT / 2);
+    let total = 0;
+    for (const [low, high] of spans.values()) total += high - low;
+    return total;
+  };
+  const orderKey = (order) => order.map((list) => list.map((symbol) => symbol.key).join('\u0000')).join('\u0001');
+  let spanOrders = layerNumbers.map((layer) => orders.get(layer).slice());
+  let spanBest = spanScore(spanOrders);
+  for (let step = 0; step < 100; ++step) {
+    let best = null;
+    for (let index = 0; index < layerNumbers.length; ++index) {
+      const list = spanOrders[index];
+      for (let from = 0; from < list.length; ++from) {
+        if (fixedKeys.has(list[from].key)) continue;
+        const without = list.slice(0, from).concat(list.slice(from + 1));
+        for (let to = 0; to < list.length; ++to) {
+          if (to === from) continue;
+          const candidate = without.slice();
+          candidate.splice(to, 0, list[from]);
+          const trial = spanOrders.slice();
+          trial[index] = candidate;
+          const score = spanScore(trial);
+          if (score >= spanBest) continue;
+          if (!best || score < best.score || (score === best.score && orderKey(trial) < best.key)) {
+            best = { score, trial, key: orderKey(trial) };
+          }
+        }
+      }
+    }
+    if (!best) break;
+    spanOrders = best.trial;
+    spanBest = best.score;
+  }
+  for (let index = 0; index < layerNumbers.length; ++index) reindex(layerNumbers[index], spanOrders[index]);
+  const freeSlot = (x, w, h, own) => {
+    let y = nodeTop;
+    for (;;) {
+      const box = { x, y, w, h };
+      const hit = taken.find((other) => other.key !== own && overlaps(box, other));
+      if (!hit) return { x, y };
+      y = phaseUp(hit.y + hit.h + SYMBOL_GAP);
+    }
+  };
+  for (const layer of layerNumbers) {
+    for (const symbol of orders.get(layer)) {
+      const x = xOf(symbol.layer);
+      symbol.anchor = freeSlot(x, symbol.width, symbol.height, symbol.key);
+      const at = pointOf(symbol.key);
+      symbol.x = at ? at.x : symbol.anchor.x;
+      symbol.y = at ? at.y : symbol.anchor.y;
+      if (!at) taken.push({ key: symbol.key, x: symbol.x, y: symbol.y, w: symbol.width, h: symbol.height });
+    }
+  }
+  const anchorY = new Map(symbols.map((symbol) => [symbol.key, symbol.y]));
+
+  // Align connected pins vertically in one bounded pass. A data edge wants its
+  // two endpoint pins on one line, so the target y is the neighbour's pin row
+  // plus the offset between their rows; fan-in/fan-out use the median target.
+  // Each automatic symbol has two candidates, its current anchor and that
+  // target. A fixed neighbour is an exact reference; a free one only pulls
+  // inside ALIGN_WINDOW, so a chain cannot walk a column away from its anchor.
+  // Symbols are tried one by one in layer and order, and a candidate is only
+  // accepted when it needs no push from a fixed box or the preceding symbol.
+  const clearY = (symbol, y) => {
+    for (;;) {
+      const box = { x: symbol.x, y, w: symbol.width, h: symbol.height };
+      const hits = fixedBoxes.filter((other) => overlaps(box, other));
+      if (!hits.length) return y;
+      y = Math.max(...hits.map((other) => other.y + other.h)) + SYMBOL_GAP;
+    }
+  };
+  const fixedNeighbor = new Set();
+  for (const edge of dataEdges) {
+    if (Boolean(pointOf(edge.from.key)) !== Boolean(pointOf(edge.to.key))) {
+      fixedNeighbor.add((pointOf(edge.from.key) ? edge.to : edge.from).key);
+    }
+  }
+  for (const layer of layerNumbers) {
+    let previous = null;
+    for (const symbol of orders.get(layer)) {
+      if (pointOf(symbol.key)) continue;
+      const targets = [];
+      for (const edge of incident.get(symbol.key)) {
+        const other = edge.from === symbol ? edge.to : edge.from;
+        const otherPin = edge.from === symbol ? edge.toPin : edge.fromPin;
+        const ownPin = edge.from === symbol ? edge.fromPin : edge.toPin;
+        targets.push(other.y + otherPin.dy - ownPin.dy);
+      }
+      const anchor = anchorY.get(symbol.key);
+      const candidates = [];
+      if (targets.length) {
+        targets.sort((a, b) => a - b);
+        let target = targets[Math.floor((targets.length - 1) / 2)];
+        if (!fixedNeighbor.has(symbol.key)) {
+          target = Math.min(Math.max(target, anchor - ALIGN_WINDOW), anchor + ALIGN_WINDOW);
+        }
+        candidates.push(target);
+      }
+      candidates.push(anchor);
+      const lowerBound = (candidate) => Math.max(candidate, nodeTop, previous ? previous.y + previous.height + SYMBOL_GAP : nodeTop);
+      let y = null;
+      for (const candidate of candidates) {
+        const place = lowerBound(candidate);
+        if (place === Math.max(candidate, nodeTop) && clearY(symbol, place) === place) {
+          y = place;
+          break;
+        }
+      }
+      if (y === null) y = clearY(symbol, lowerBound(anchor));
+      symbol.y = y;
+      previous = symbol;
+    }
+  }
+
+  for (const symbol of symbols) if (!pointOf(symbol.key)) symbol.anchor = { x: symbol.x, y: symbol.y };
+
+  let rightmost = MARGIN;
+  for (const symbol of symbols) rightmost = Math.max(rightmost, symbol.x + symbol.width);
+  // Leave a full 12-track corridor between the last symbol column and output
+  // port rows so every 8 px pin escape has room before reaching the boundary.
+  const rightX = Math.max(rightmost, xOf(1)) + GRID * 12;
+  taken.length = 0;
+  for (const symbol of symbols) taken.push({ key: symbol.key, x: symbol.x, y: symbol.y, w: symbol.width, h: symbol.height });
+  for (const row of rows) {
+    const at = pointOf(row.key);
+    if (at) {
+      row.x = at.x;
+      row.y = at.y;
+      row.anchor = freeSlot(row.direction === 'input' ? MARGIN + PHASE : rightX, ROW_WIDTH, ROW_HEIGHT, row.key);
+      taken.push({ key: row.key, x: at.x, y: at.y, w: ROW_WIDTH, h: ROW_HEIGHT });
+    }
+  }
+  // Automatic port rows line up with the median y of the symbol pins they
+  // connect to. Inputs and outputs keep their sides and are placed top-down
+  // in target order; any occupied box pushes the row down by the global gap.
+  const rowAt = (x, target, own) => {
+    let y = Math.max(nodeTop, target);
+    for (;;) {
+      const box = { x, y, w: ROW_WIDTH, h: ROW_HEIGHT };
+      const hit = taken.find((other) => other.key !== own
+        && box.x < other.x + other.w && other.x < box.x + box.w
+        && y + box.h + SYMBOL_GAP > other.y && y < other.y + other.h + SYMBOL_GAP);
+      if (!hit) return { x, y };
+      y = phaseUp(hit.y + hit.h + SYMBOL_GAP);
+    }
+  };
+  for (const direction of ['input', 'output']) {
+    const pending = rows
+      .filter((row) => row.direction === direction && !pointOf(row.key))
+      .map((row) => {
+        const pinYs = [];
+        for (const symbol of symbols) {
+          for (const pin of [...symbol.inPins, ...symbol.controls, ...symbol.outPins]) {
+            if (pin.net === row.net) pinYs.push(symbol.y + pin.dy);
+          }
+        }
+        pinYs.sort((a, b) => a - b);
+        const target = pinYs.length
+          ? snapPhase(pinYs[Math.floor((pinYs.length - 1) / 2)] - ROW_HEIGHT / 2)
+          : nodeTop;
+        return { row, target };
+      });
+    pending.sort((a, b) => a.target - b.target
+      || byName(a.row, b.row)
+      || (a.row.key < b.row.key ? -1 : a.row.key > b.row.key ? 1 : 0));
+    for (const { row, target } of pending) {
+      const x = direction === 'input' ? MARGIN + PHASE : rightX;
+      row.anchor = rowAt(x, target, row.key);
+      row.x = row.anchor.x;
+      row.y = row.anchor.y;
+      taken.push({ key: row.key, x: row.x, y: row.y, w: ROW_WIDTH, h: ROW_HEIGHT });
+    }
+  }
+  for (const row of rows) rightmost = Math.max(rightmost, row.x + ROW_WIDTH);
+  for (const row of rows) if (!pointOf(row.key)) row.anchor = { x: row.x, y: row.y };
+  let bottom = MARGIN * 2;
+  for (const symbol of symbols) bottom = Math.max(bottom, symbol.y + symbol.height);
+  for (const row of rows) bottom = Math.max(bottom, row.y + row.height);
+  // Feedback nets route after every other net, so the canvas keeps a bottom
+  // margin for their detours.
+  if (feedbackNets.size) bottom += MARGIN;
+
+  // A point is relative to the symbol so a moved symbol keeps its wires.
+  for (const symbol of symbols) {
     for (const pin of [...symbol.inPins, ...symbol.controls, ...symbol.outPins]) {
       pin.point = { x: symbol.x + pin.dx, y: symbol.y + pin.dy };
     }
@@ -464,7 +792,7 @@ function buildScene(graph, options = {}) {
 
   // Wires: one per net that reaches a drawn pin or row. A net with a dependency
   // inside one component carries a real loop, so it is marked `feedback` and
-  // routed in the channel below every box.
+  // routed after the other nets.
   const wires = [];
   for (const net of nets) {
     const wire = { net: net.name, width: net.width, dataType: net.dataType, bus: net.bus, feedback: feedbackNets.has(net.name), drivers: [], consumers: [] };
@@ -509,11 +837,7 @@ function crossesBox(from, to, box) {
 // Two parallel wires closer than this share the same visible line: a 1.4 px
 // stroke drawn 1 px away still reads as one wire, so a lane is only accepted
 // when it keeps this distance from every other lane it runs beside.
-const LANE = 8;
-// The bottom channel stacks one level per net, so two backward wires never
-// share a horizontal run.
-const CHANNEL_STEP = 8;
-const MAX_LANES = 64;
+const LANE = GRID;
 
 // The point a pin is drawn at *now*, recomputed from the box it belongs to. A
 // drag changes symbol.x/y (or row.x/y) and the wire must follow on the next
@@ -555,23 +879,21 @@ function refreshWireEnds(scene) {
 // (consumers but nothing in this graph drives it) or `dangling` (a driver
 // without consumers in this graph). `weight` is `single`, `fanout` (one driver,
 // several consumers) or `multi` (several drivers) and decides the stroke width
-// and colour the page draws. `feedback` marks a wire that closes a loop: it
-// leaves the trunk and drops into the channel below every symbol instead.
+// and colour the page draws. `feedback` marks a wire that closes a loop; such
+// nets route after the others.
 //
 // Two rules make the drawing readable, and both are checked before a route is
 // accepted:
 //
 //   * no segment cuts through a symbol that is not one of its ends;
 //   * two different nets never run along the same line. They may cross, and
-//     the branches of one net may share their own trunk, but a positive-length
+//     the branches of one net may share their own segments, but a positive-length
 //     collinear run means one wire is hidden under another.
 //
-// Every net gets its own lane: the trunk sits in one of the gaps between the
-// columns, and when that lane is taken the next net shifts by LANE pixels, so
-// parallel wires stay visibly apart. A net that cannot reach a trunk between
-// its ends (a symbol sits in the way, the ends are stacked) drops into the
-// bottom channel at a level of its own. Everything is ordered by net name, so
-// the same graph always draws the same picture whatever order it arrived in.
+// Every multi-terminal net is routed by the deterministic grid tree A* router
+// on the 8 px grid. Nets are ordered feedback last, then by shortest horizontal
+// span, then fewer ends, then by name, so the same graph always draws the same
+// picture whatever order it arrived in.
 //
 // This function has one side effect: it widens `scene` so the drawing extent
 // matches what is drawn now (see fitToRoutes). It also refreshes every wire's
@@ -592,7 +914,7 @@ function routes(scene) {
   const BUCKET = 16;
   const horizontal = new Map();
   const vertical = new Map();
-  // A port row is an obstacle like a symbol: a trunk that cut through one would
+  // A port row is an obstacle like a symbol: a route that cut through one would
   // be drawn over a label. Its own end is safe, because the edge is open and a
   // stub leaves the box outward.
   const boxes = [
@@ -652,7 +974,7 @@ function routes(scene) {
     const hi = horizontalRun ? Math.max(from.x, to.x) : Math.max(from.y, to.y);
     return along.some((pin) => pin.net !== net && pin.at > lo && pin.at < hi);
   };
-  const claim = (segments) => {
+  const claim = (segments, net) => {
     for (const [from, to] of segments) {
       const horizontalRun = from.y === to.y;
       if (!horizontalRun && from.x !== to.x) continue;
@@ -663,13 +985,14 @@ function routes(scene) {
       const table = horizontalRun ? horizontal : vertical;
       const key = bucketOf(at);
       if (!table.has(key)) table.set(key, []);
-      table.get(key).push({ at, lo, hi });
+      table.get(key).push({ at, lo, hi, net });
     }
   };
   // Is this run beside a claimed run of another net? Same line, or closer than
   // `gap`, counts when the two overlap; a claim further away does not. Only the
-  // buckets the run can reach are visited.
-  const clashes = (horizontalRun, at, lo, hi, gap) => {
+  // buckets the run can reach are visited. A net never clashes with its own
+  // claims: its branches share their own runs, and its pin stubs are its own arms.
+  const clashes = (horizontalRun, at, lo, hi, gap, net) => {
     const table = horizontalRun ? horizontal : vertical;
     const first = bucketOf(at - gap);
     const last = bucketOf(at + gap);
@@ -677,139 +1000,319 @@ function routes(scene) {
       const bucket = table.get(key);
       if (!bucket) continue;
       for (const lane of bucket) {
-        if (Math.abs(lane.at - at) < gap && Math.min(hi, lane.hi) - Math.max(lo, lane.lo) > 0) return true;
+        if (lane.net === net) continue;
+        if (Math.abs(lane.at - at) < gap && Math.min(hi, lane.hi) >= Math.max(lo, lane.lo)) return true;
       }
     }
     return false;
   };
-  const fits = (segments, gap, net) => segments.every(([from, to]) => {
-    if (!clear([from, to]) || throughPin(from, to, net)) return false;
-    if (from.y === to.y) return !clashes(true, from.y, Math.min(from.x, to.x), Math.max(from.x, to.x), gap);
-    return !clashes(false, from.x, Math.min(from.y, to.y), Math.max(from.y, to.y), gap);
-  });
-
-  const floor = Math.max(MARGIN, ...symbols.map((symbol) => symbol.y + symbol.height), ...rows.map((row) => row.y + row.height));
-  const channelY = (level) => floor + MARGIN + level * CHANNEL_STEP;
+  // Reserve every pin's exit before routing: a short arm from the pin to the
+  // first 8 px grid coordinate outward. Another net may never draw over it (its
+  // candidate claims would collide with the stub), while the net that owns the
+  // pin shares the stub with its own route.
+  for (const wire of scene.wires) {
+    for (const point of wire.drivers) claim([[point, { x: point.x + STUB, y: point.y }]], wire.net);
+    for (const point of wire.consumers) claim([[point, { x: point.x - STUB, y: point.y }]], wire.net);
+  }
+  const gridUp = (value) => Math.ceil(value / LANE) * LANE;
+  const gridDown = (value) => Math.floor(value / LANE) * LANE;
 
   const edge = (segments, from, to) => {
     if (from.x === to.x && from.y === to.y) return;
     segments.push([from, to]);
   };
 
-  // A trunk is only ever drawn between the two banks: strictly right of every
-  // driver and strictly left of every consumer. That keeps every arm pointing
-  // out of a driver and into a consumer, which is what the arrowhead assumes:
-  // a head sits at the end of a horizontal approach from the left.
-  const span = (wire) => ({
-    after: Math.max(...wire.drivers.map((point) => point.x)),
-    before: Math.min(...wire.consumers.map((point) => point.x)),
-  });
-
-  // One lane outward at a time: the middle of the span first, since that is
-  // where the router has always put the trunk, then alternating left and right.
-  // A taken lane shifts the next net by LANE pixels instead of drawing over it.
-  const trunkCandidates = (wire) => {
-    const { after, before } = span(wire);
-    if (!(before - after > STUB)) return [];
-    const mid = Math.round((after + before) / 2);
-    const list = [mid];
-    for (let step = 1; step <= MAX_LANES; step += 1) list.push(mid - step * LANE, mid + step * LANE);
-    return [...new Set(list)].filter((x) => x > after && x < before);
-  };
-
-  const trunkAt = (wire, x) => {
-    const segments = [];
-    for (const point of wire.drivers) edge(segments, point, { x, y: point.y });
-    for (const point of wire.consumers) edge(segments, { x, y: point.y }, point);
-    const ys = [...wire.drivers, ...wire.consumers].map((point) => point.y);
-    const top = Math.min(...ys);
-    const bottom = Math.max(...ys);
-    if (top !== bottom) edge(segments, { x, y: top }, { x, y: bottom });
-    return segments;
-  };
-
-  // The channel is the fallback for a net that cannot keep a trunk between its
-  // ends (a symbol in the way, or ends stacked on one column). Each end needs a
-  // drop column outside its own box; the columns are joined below every box.
-  //
-  // This is the only unbounded search in the router, so it is bounded twice,
-  // and both bounds rest on one fact: the channel only ever moves *down*, below
-  // every box, so a drop column that is clear of boxes at the first level is
-  // clear at every level below it. Columns are therefore chosen, and checked
-  // against boxes and pins, once; only the two clash tests that really depend
-  // on the level stay inside the loop.
-  const channelRun = (wire, gap) => {
-    const ends = [
-      ...wire.drivers.map((point) => ({ point, outward: 1, driver: true })),
-      ...wire.consumers.map((point) => ({ point, outward: -1, driver: false })),
-    ];
-    const offsets = [STUB];
-    for (let step = 1; step <= MAX_LANES; step += 1) offsets.push(step * LANE);
-    // Every column an end could drop on, nearest first, with the level-free
-    // checks already done: its own arm, its own drop down to the first channel
-    // level, and the arm's clash with an existing run. An end with no column at
-    // all makes the whole fallback impossible, whatever the level.
-    const choices = ends.map((end) => {
-      const list = [];
-      for (const offset of offsets) {
-        const x = end.point.x + end.outward * offset;
-        const arm = [end.point, { x, y: end.point.y }];
-        if (!clear(arm) || throughPin(arm[0], arm[1], wire.net)) continue;
-        if (clashes(true, end.point.y, Math.min(x, end.point.x), Math.max(x, end.point.x), gap)) continue;
-        const drop = [{ x, y: end.point.y }, { x, y: channelY(0) }];
-        if (!clear(drop) || throughPin(drop[0], drop[1], wire.net)) continue;
-        list.push(x);
-      }
-      return list;
+  // Every multi-terminal net is routed by deterministic A* on the same 8 px
+  // grid. Pin coordinates stay exact: a driver leaves by a 12 px stub to the
+  // right grid point, a consumer ends with a 12 px stub from the left grid
+  // point into its pin, which also keeps the arrowhead approach horizontal.
+  // A* grows one shared tree from the terminal grids, treating boxes, foreign
+  // pins and foreign occupied intervals as obstacles, and coalesces collinear
+  // steps into single segments.
+  const gridTreeRoute = (wire) => {
+    const endpoints = [
+      ...wire.drivers.map((point) => ({ point, driver: true })),
+      ...wire.consumers.map((point) => ({ point, driver: false })),
+    ].map((terminal) => {
+      const rawX = terminal.point.x + (terminal.driver ? STUB : -STUB);
+      return {
+        ...terminal,
+        grid: { x: terminal.driver ? gridUp(rawX) : gridDown(rawX), y: terminal.point.y },
+      };
     });
-    if (choices.some((list) => list.length === 0)) return null;
-    for (let level = 0; level < MAX_LANES; level += 1) {
-      const y = channelY(level);
-      const picks = [];
-      let lanesLeft = true;
-      for (let index = 0; index < ends.length && lanesLeft; index += 1) {
-        const end = ends[index];
-        let lane = null;
-        for (const x of choices[index]) {
-          // A drop only ever grows downwards, so a column that already clashes
-          // on the way stays a clash at every deeper level. A level that has no
-          // column for one end therefore has none for any end below it.
-          if (clashes(false, x, end.point.y, y, gap)) continue;
-          lane = x;
-          break;
+    if (!endpoints.length) return [];
+    const driverStubs = [];
+    const consumerStubs = [];
+    for (const endpoint of endpoints) {
+      const stub = endpoint.driver ? [endpoint.point, endpoint.grid] : [endpoint.grid, endpoint.point];
+      if (!clear(stub) || throughPin(stub[0], stub[1], wire.net)
+        || clashes(true, endpoint.point.y, Math.min(endpoint.point.x, endpoint.grid.x), Math.max(endpoint.point.x, endpoint.grid.x), 1, wire.net)) return null;
+      (endpoint.driver ? driverStubs : consumerStubs).push(stub);
+    }
+    if (endpoints.length === 1) return [...driverStubs, ...consumerStubs];
+    const pointXs = endpoints.map((entry) => entry.grid.x);
+    const pointYs = endpoints.map((entry) => entry.grid.y);
+    const boxMinX = Math.min(...boxes.map((box) => box.x));
+    const boxMaxX = Math.max(...boxes.map((box) => box.x + box.width));
+    const boxMinY = Math.min(...boxes.map((box) => box.y));
+    const boxMaxY = Math.max(...boxes.map((box) => box.y + box.height));
+    const dirsX = [-1, 0, 1, 0];
+    const dirsY = [0, -1, 0, 1];
+
+    const attempt = (margin) => {
+      const left = gridDown(Math.min(...pointXs, boxMinX) - margin);
+      const right = gridUp(Math.max(...pointXs, boxMaxX) + margin);
+      const top = gridDown(Math.min(...pointYs, boxMinY) - margin);
+      const bottom = gridUp(Math.max(...pointYs, boxMaxY) + margin);
+      const width = (right - left) / GRID + 1;
+      const height = (bottom - top) / GRID + 1;
+      const cells = width * height;
+      const stateCount = cells * 4;
+      const cellOf = (point) => ((point.y - top) / GRID) * width + (point.x - left) / GRID;
+      const pointOf = (cell) => {
+        const ix = cell % width;
+        return { x: left + ix * GRID, y: top + ((cell - ix) / width) * GRID };
+      };
+      const treeCells = new Uint8Array(cells);
+      const treeList = [];
+      const markTree = (cell) => {
+        if (treeCells[cell]) return;
+        treeCells[cell] = 1;
+        treeList.push(cell);
+      };
+      const edgeBlocked = new Int8Array(stateCount).fill(-1);
+      const gScore = new Float64Array(stateCount);
+      const parent = new Int32Array(stateCount);
+      const closed = new Uint8Array(stateCount);
+      const distance = new Int32Array(cells);
+      const queue = new Int32Array(cells);
+      const heapS = [];
+      const heapF = [];
+      const push = (state, f) => {
+        let index = heapS.length;
+        heapS.push(state);
+        heapF.push(f);
+        while (index > 0) {
+          const ancestor = (index - 1) >> 1;
+          if (heapF[ancestor] <= f) break;
+          heapS[index] = heapS[ancestor];
+          heapF[index] = heapF[ancestor];
+          index = ancestor;
         }
-        if (lane === null) lanesLeft = false;
-        else picks.push({ end, lane });
-      }
-      // No column for an end here: no deeper level can create one.
-      if (!lanesLeft) return null;
-      const xs = picks.map((pick) => pick.lane);
-      const lo = Math.min(...xs);
-      const hi = Math.max(...xs);
-      // The joining run is at this level's own y, so it can be free here and
-      // taken deeper: keep trying levels instead of failing the whole net.
-      if (lo !== hi && (!clear([{ x: lo, y }, { x: hi, y }]) || throughPin({ x: lo, y }, { x: hi, y }, wire.net) || clashes(true, y, lo, hi, gap))) continue;
-      const segments = [];
-      for (const { end, lane } of picks) {
-        if (end.driver) {
-          edge(segments, end.point, { x: lane, y: end.point.y });
-          edge(segments, { x: lane, y: end.point.y }, { x: lane, y });
-        } else {
-          edge(segments, { x: lane, y }, { x: lane, y: end.point.y });
-          edge(segments, { x: lane, y: end.point.y }, end.point);
+        heapS[index] = state;
+        heapF[index] = f;
+      };
+      const pop = () => {
+        const state = heapS[0];
+        const lastState = heapS.pop();
+        const lastF = heapF.pop();
+        if (heapS.length) {
+          let index = 0;
+          while (index * 2 + 1 < heapS.length) {
+            let child = index * 2 + 1;
+            if (child + 1 < heapS.length && heapF[child + 1] < heapF[child]) child += 1;
+            if (heapF[child] >= lastF) break;
+            heapS[index] = heapS[child];
+            heapF[index] = heapF[child];
+            index = child;
+          }
+          heapS[index] = lastState;
+          heapF[index] = lastF;
         }
+        return state;
+      };
+      const blocked = (cell, ix, iy, dir) => {
+        const slot = cell * 4 + dir;
+        const cached = edgeBlocked[slot];
+        if (cached !== -1) return cached === 1;
+        const nx = ix + dirsX[dir];
+        const ny = iy + dirsY[dir];
+        const x = left + ix * GRID;
+        const y = top + iy * GRID;
+        const from = { x, y };
+        const to = { x: x + dirsX[dir] * GRID, y: y + dirsY[dir] * GRID };
+        const horizontal = dirsY[dir] === 0;
+        const bad = !clear([from, to]) || throughPin(from, to, wire.net)
+          || clashes(horizontal, horizontal ? y : x,
+            horizontal ? Math.min(x, to.x) : Math.min(y, to.y),
+            horizontal ? Math.max(x, to.x) : Math.max(y, to.y), 1, wire.net);
+        const reverse = (dir + 2) & 3;
+        const neighbor = ny * width + nx;
+        edgeBlocked[slot] = bad ? 1 : 0;
+        edgeBlocked[neighbor * 4 + reverse] = bad ? 1 : 0;
+        return bad;
+      };
+      // Obstacle-free distance from the current shared tree, in grid steps.
+      // It is both the A* lower bound and the Prim choice metric: the next
+      // terminal to connect is the one nearest to anything already routed.
+      const treeDistances = () => {
+        distance.fill(-1);
+        let head = 0;
+        let tail = 0;
+        for (const cell of treeList) {
+          distance[cell] = 0;
+          queue[tail++] = cell;
+        }
+        while (head < tail) {
+          const cell = queue[head++];
+          const nextDistance = distance[cell] + 1;
+          const ix = cell % width;
+          const iy = (cell - ix) / width;
+          if (ix > 0 && distance[cell - 1] === -1) { distance[cell - 1] = nextDistance; queue[tail++] = cell - 1; }
+          if (ix + 1 < width && distance[cell + 1] === -1) { distance[cell + 1] = nextDistance; queue[tail++] = cell + 1; }
+          if (iy > 0 && distance[cell - width] === -1) { distance[cell - width] = nextDistance; queue[tail++] = cell - width; }
+          if (iy + 1 < height && distance[cell + width] === -1) { distance[cell + width] = nextDistance; queue[tail++] = cell + width; }
+        }
+      };
+      const connect = (startCell) => {
+        if (treeCells[startCell]) return [startCell];
+        gScore.fill(Infinity);
+        parent.fill(-1);
+        closed.fill(0);
+        heapS.length = 0;
+        heapF.length = 0;
+        for (let dir = 0; dir < 4; dir += 1) {
+          const state = startCell * 4 + dir;
+          gScore[state] = 0;
+          push(state, distance[startCell] * GRID);
+        }
+        let goal = -1;
+        while (heapS.length) {
+          const state = pop();
+          if (closed[state]) continue;
+          closed[state] = 1;
+          const cell = state >> 2;
+          if (treeCells[cell]) { goal = state; break; }
+          const ix = cell % width;
+          const iy = (cell - ix) / width;
+          const dirNow = state & 3;
+          const g = gScore[state];
+          for (let dir = 0; dir < 4; dir += 1) {
+            const nx = ix + dirsX[dir];
+            const ny = iy + dirsY[dir];
+            if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+            if (blocked(cell, ix, iy, dir)) continue;
+            const nextCell = ny * width + nx;
+            const nextState = nextCell * 4 + dir;
+            if (closed[nextState]) continue;
+            const nextG = g + GRID + (dir === dirNow ? 0 : GRID * 2);
+            if (nextG >= gScore[nextState]) continue;
+            gScore[nextState] = nextG;
+            parent[nextState] = state;
+            push(nextState, nextG + distance[nextCell] * GRID);
+          }
+        }
+        if (goal === -1) return null;
+        const path = [];
+        for (let state = goal; state !== -1; state = parent[state]) path.push(state >> 2);
+        path.reverse();
+        return path;
+      };
+
+      const gridSegments = [];
+      const appendRun = (from, to) => {
+        if (from.x === to.x && from.y === to.y) return;
+        const previous = gridSegments[gridSegments.length - 1];
+        if (previous) {
+          const [pFrom, pTo] = previous;
+          if (pFrom.y === pTo.y && pTo.y === from.y && to.y === from.y
+            && pTo.x === from.x && (pTo.x - pFrom.x) * (to.x - from.x) > 0) {
+            previous[1] = to;
+            return;
+          }
+          if (pFrom.x === pTo.x && pTo.x === from.x && to.x === from.x
+            && pTo.y === from.y && (pTo.y - pFrom.y) * (to.y - from.y) > 0) {
+            previous[1] = to;
+            return;
+          }
+        }
+        gridSegments.push([from, to]);
+      };
+      // A grid path can step back along a terminal's own stub. Drop only the
+      // grid run covered by a stub on the same line: the stub still reaches
+      // the pin and covers that span, so the drawn union is unchanged and no
+      // same-net span is drawn twice.
+      const trimStubs = (segments) => {
+        const stubs = [...driverStubs, ...consumerStubs];
+        const out = [];
+        for (const [from, to] of segments) {
+          const horizontal = from.y === to.y;
+          const line = horizontal ? from.y : from.x;
+          const lo = horizontal ? Math.min(from.x, to.x) : Math.min(from.y, to.y);
+          const hi = horizontal ? Math.max(from.x, to.x) : Math.max(from.y, to.y);
+          const cuts = stubs
+            .filter(([a, b]) => (horizontal ? a.y === line && b.y === line : a.x === line && b.x === line))
+            .map(([a, b]) => (horizontal
+              ? [Math.min(a.x, b.x), Math.max(a.x, b.x)]
+              : [Math.min(a.y, b.y), Math.max(a.y, b.y)]))
+            .sort((a, b) => a[0] - b[0]);
+          let cursor = lo;
+          const pieces = [];
+          for (const [c, d] of cuts) {
+            if (d <= cursor || c >= hi) continue;
+            if (c > cursor) pieces.push([cursor, c]);
+            cursor = Math.max(cursor, d);
+            if (cursor >= hi) break;
+          }
+          if (cursor < hi) pieces.push([cursor, hi]);
+          for (const [a, b] of pieces) {
+            out.push(horizontal ? [{ x: a, y: line }, { x: b, y: line }] : [{ x: line, y: a }, { x: line, y: b }]);
+          }
+        }
+        return out;
+      };
+      // Ties are broken by grid coordinate and role, never by the order the
+      // endpoints arrived in, so the selected order is stable across inputs.
+      const endpointBefore = (a, b) => {
+        if (a.grid.x !== b.grid.x) return a.grid.x < b.grid.x;
+        if (a.grid.y !== b.grid.y) return a.grid.y < b.grid.y;
+        if (a.driver !== b.driver) return a.driver;
+        if (a.point.x !== b.point.x) return a.point.x < b.point.x;
+        return a.point.y < b.point.y;
+      };
+      markTree(cellOf(endpoints[0].grid));
+      const remaining = endpoints.slice(1);
+      while (remaining.length) {
+        treeDistances();
+        let bestIndex = 0;
+        let bestDistance = distance[cellOf(remaining[0].grid)];
+        for (let index = 1; index < remaining.length; index += 1) {
+          const value = distance[cellOf(remaining[index].grid)];
+          if (value < bestDistance
+            || (value === bestDistance && endpointBefore(remaining[index], remaining[bestIndex]))) {
+            bestIndex = index;
+            bestDistance = value;
+          }
+        }
+        const endpoint = remaining.splice(bestIndex, 1)[0];
+        const path = connect(cellOf(endpoint.grid));
+        if (!path) return null;
+        for (let step = 1; step < path.length; step += 1) appendRun(pointOf(path[step - 1]), pointOf(path[step]));
+        for (const cell of path) markTree(cell);
       }
-      edge(segments, { x: lo, y }, { x: hi, y });
-      return segments;
+      return [...driverStubs, ...trimStubs(gridSegments), ...consumerStubs];
+    };
+
+    for (const margin of [32, 128, 512]) {
+      const route = attempt(margin);
+      if (route) return route;
     }
     return null;
   };
 
-  // Deterministic routing order: feedback last, then the nets with fewer ends,
-  // then by name. The order decides which net keeps the middle lane, and it
-  // never depends on the order the backend listed the nets in.
+  // Deterministic routing order: feedback last, then the nets with the shortest
+  // horizontal span (min consumer x - max driver x), then fewer ends, then by
+  // name. The order decides which net claims shared space first, and it never
+  // depends on the order the backend listed the nets in.
+  const spanWidth = (wire) => {
+    if (!wire.drivers.length || !wire.consumers.length) return Infinity;
+    return Math.min(...wire.consumers.map((point) => point.x)) - Math.max(...wire.drivers.map((point) => point.x));
+  };
   const order = [...scene.wires].sort((a, b) => {
     if (Boolean(a.feedback) !== Boolean(b.feedback)) return a.feedback ? 1 : -1;
+    const spanA = spanWidth(a);
+    const spanB = spanWidth(b);
+    if (spanA !== spanB) return spanA < spanB ? -1 : 1;
     const ends = (wire) => wire.drivers.length + wire.consumers.length;
     return ends(a) - ends(b) || (a.net < b.net ? -1 : a.net > b.net ? 1 : 0);
   });
@@ -828,32 +1331,19 @@ function routes(scene) {
       segments = [];
       for (const point of wire.drivers) edge(segments, point, { x: point.x + STUB, y: point.y });
       for (const point of wire.consumers) edge(segments, { x: point.x - STUB, y: point.y }, point);
-    } else if (!wire.feedback) {
-      for (const x of trunkCandidates(wire)) {
-        const candidate = trunkAt(wire, x);
-        if (fits(candidate, LANE, wire.net)) {
-          segments = candidate;
-          break;
-        }
-      }
+    } else {
+      // Every multi-terminal net uses the same 8 px A* tree router.
+      segments = gridTreeRoute(wire);
     }
-    // No clear trunk, or a wire that closes a loop: drop into the channel. The
-    // first pass keeps the full lane spacing, the second accepts any gap rather
-    // than draw two wires on one line, and the last one is a best effort that
-    // still explains itself (the drawing shows why).
-    if (!segments) segments = channelRun(wire, LANE) ?? channelRun(wire, 1) ?? channelRun(wire, 0);
-    if (!segments) {
-      const { after, before } = span(wire);
-      segments = trunkAt(wire, Math.round((after + before) / 2));
-    }
-    claim(segments);
+    if (!segments) throw new Error(`routes: net ${wire.net} has no clear route`);
+    claim(segments, wire.net);
     routed.set(wire, { net: wire.net, width: wire.width, dataType: wire.dataType, bus: wire.bus, direction, weight, feedback: Boolean(wire.feedback), segments });
   }
   return fitToRoutes(scene, scene.wires.map((wire) => routed.get(wire)));
 }
 
 // A dragged box enlarges the drawing, but only `routes` sees the moved pins:
-// the channel drops below whatever the boxes are now. Growing the scene here
+// the router detours around whatever the boxes are now. Growing the scene here
 // keeps the viewBox equal to what is drawn, so neither a wire nor an unconnected
 // box is ever clipped, without the page having to recompute geometry of its
 // own. It is a mutation of the scene, not a pure function: every call only ever
@@ -883,7 +1373,7 @@ function fitToRoutes(scene, routed) {
 // The page gets one global; the extension host (src/preview.js) requires the
 // same file, so the variant key that picks a target graph is one function, not
 // two copies that could drift.
-const api = { buildScene, routes, domainKey, domainLabel, domainSummary, variantKey };
+const api = { GRID, snapPhase, buildScene, routes, domainKey, domainLabel, domainSummary, variantKey };
 if (typeof module === 'object' && module && module.exports) module.exports = api;
 if (typeof window !== 'undefined') window.LiveSchematicScene = api;
 })();

@@ -43,6 +43,11 @@ const hasClass = (node, value) =>
 // prototypes; plain() turns one into data this realm's deepEqual accepts.
 const plain = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
 
+// Unified drawing grid: box top-left coordinates and drag results are 4+8n.
+const GRID = 8;
+const PHASE = 4;
+const onPhase = (value) => Number.isInteger(value) && (((value - PHASE) % GRID) + GRID) % GRID === 0;
+
 const render = (target, graph, options = {}) => target.send({
   type: 'render',
   graph,
@@ -82,6 +87,18 @@ test('a render draws the grid, the symbols, the ports and the arrows', () => {
   assert.equal(app.$('title').textContent, 'top');
   // Grid: one minor pattern inside the canvas.
   assert.equal(all(diagram).filter((element) => element.getAttribute('class') === 'grid-minor').length, 1);
+  const minor = all(diagram).find((element) => element.getAttribute('id') === 'grid-minor');
+  const major = all(diagram).find((element) => element.getAttribute('id') === 'grid-major');
+  assert.ok(minor && major, 'the minor and major grid patterns exist');
+  assert.equal(minor.getAttribute('width'), '8');
+  assert.equal(minor.getAttribute('height'), '8');
+  // The drawn grid is the wire lane grid (phase 0), not the box phase grid.
+  assert.equal(minor.getAttribute('x'), null);
+  assert.equal(minor.getAttribute('y'), null);
+  assert.equal(major.getAttribute('width'), '40');
+  assert.equal(major.getAttribute('height'), '40');
+  assert.equal(major.getAttribute('x'), null);
+  assert.equal(major.getAttribute('y'), null);
   // Symbols: one instance box per instance of the graph.
   const keys = byAttribute(diagram, 'data-key', 'instance:u_named');
   assert.equal(keys.length, 1);
@@ -129,6 +146,127 @@ test('a block that reads and writes one net is drawn with both pins', () => {
   assert.match(symbol[0].textContent, /EN en/);
   assert.equal(hasClass(symbol[0], 'port-dot').length, 2, 'one read pin and one write pin');
   assert.equal(app.scene.routes(app.scene.buildScene(graph))[0].segments.length >= 3, true);
+});
+
+test('port rows render at ROW_HEIGHT 24 with centers on the 8px grid', () => {
+  const { page: app } = page();
+  const graph = fixture('top');
+  const targets = [fixture('leaf')];
+  render(app, graph, { targets });
+  const built = app.scene.buildScene(graph, { targets });
+  const diagram = app.$('diagram');
+  assert.ok(built.rows.length > 0);
+  for (const row of built.rows) {
+    assert.equal(row.height, 24, `${row.key} scene row height is 24`);
+    assert.ok(onPhase(row.x) && onPhase(row.y), `${row.key} top-left is on 4+8n`);
+    assert.equal((row.y + row.height / 2) % GRID, 0, `${row.key} port center y is on the 8px grid`);
+    const group = byAttribute(diagram, 'data-key', row.key)[0];
+    assert.ok(group, `${row.key} is drawn`);
+    assert.equal(group.getAttribute('transform'), `translate(${row.x} ${row.y})`);
+    const body = all(group).find((element) => element.getAttribute('class') === 'body');
+    assert.ok(body, `${row.key} has its body`);
+    assert.equal(Number(body.getAttribute('width')), row.width2, `${row.key} body width matches the scene`);
+    assert.equal(Number(body.getAttribute('height')), row.height, `${row.key} body height matches the scene (24)`);
+  }
+});
+
+test('symbol pins start below the title and subtitle text', () => {
+  const { page: app } = page();
+  const graph = fixture('top');
+  const targets = [fixture('leaf')];
+  render(app, graph, { targets });
+  const built = app.scene.buildScene(graph, { targets });
+  const diagram = app.$('diagram');
+  for (const symbol of built.symbols) {
+    const pins = [...symbol.inPins, ...symbol.controls, ...symbol.outPins];
+    if (!pins.length) continue;
+    const group = byAttribute(diagram, 'data-key', symbol.key)[0];
+    assert.ok(group, `${symbol.key} is drawn`);
+    const title = all(group).find((element) => element.getAttribute('class') === 'title');
+    const subtitle = all(group).find((element) => element.getAttribute('class') === 'sub');
+    assert.ok(title && subtitle, `${symbol.key} has title and subtitle text`);
+    const dots = all(group).filter((element) => String(element.getAttribute('class') ?? '').includes('port-dot'));
+    assert.ok(dots.length > 0, `${symbol.key} draws its pins`);
+    const firstPinTop = Math.min(...dots.map((dot) => Number(dot.getAttribute('y'))));
+    assert.ok(firstPinTop > Number(title.getAttribute('y')), `${symbol.key} first pin is below the title`);
+    // Subtitle baseline is y=31; allow 3 px for descenders.
+    assert.ok(firstPinTop >= Number(subtitle.getAttribute('y')) + 3, `${symbol.key} first pin is below the subtitle`);
+  }
+});
+
+test('long pin labels are cut to half the box and keep their full name as a title', () => {
+  const { page: app } = page();
+  const graph = fixture('fpnew_top');
+  render(app, graph);
+  const built = app.scene.buildScene(graph);
+  const diagram = app.$('diagram');
+  // The page cuts pin labels by the declared 10.5 px font advance (5.6 px per
+  // character). Input and output labels share a row, so each side only gets
+  // half the box, minus the 9 px pin inset and 9 px of slack around the run.
+  const ADVANCE = 5.6;
+  const SLACK = 18;
+  const truncated = { input: 0, output: 0 };
+  for (const symbol of built.symbols) {
+    const pins = [...symbol.inPins, ...symbol.controls, ...symbol.outPins];
+    if (!pins.length) continue;
+    const group = byAttribute(diagram, 'data-key', symbol.key)[0];
+    assert.ok(group, `${symbol.key} is drawn`);
+    const width = Number(all(group).find((element) => element.getAttribute('class') === 'body').getAttribute('width'));
+    assert.equal(width, symbol.width, `${symbol.key} box width`);
+    const budget = Math.max(4, Math.floor((width / 2 - SLACK) / ADVANCE));
+    const labels = all(group).filter((element) => ['pin-label', 'pin-control'].includes(element.getAttribute('class')));
+    assert.equal(labels.length, pins.length, `${symbol.key} draws one label per pin`);
+    const titles = all(group).filter((element) => element.tagName === 'title').map((element) => element.textContent);
+    const subtitle = all(group).find((element) => element.getAttribute('class') === 'sub');
+    assert.ok(subtitle, `${symbol.key} has its subtitle text`);
+    const sides = [
+      { name: 'input', pins: [...symbol.inPins, ...symbol.controls], x: 9, anchor: null },
+      { name: 'output', pins: symbol.outPins, x: width - 9, anchor: 'end' },
+    ];
+    const extents = {};
+    for (const side of sides) {
+      extents[side.name] = side.pins.map((pin) => {
+        const y = String(pin.dy + 4);
+        const label = labels.find((element) => element.getAttribute('y') === y
+          && Number(element.getAttribute('x')) === side.x
+          && element.getAttribute('class') === (pin.role ? 'pin-control' : 'pin-label'));
+        assert.ok(label, `${symbol.key}.${pin.name} has its ${side.name} label`);
+        const text = label.textContent;
+        const cut = pin.name.length > budget;
+        assert.equal(
+          text,
+          cut ? `${pin.name.slice(0, budget - 1)}…` : pin.name,
+          `${symbol.key}.${pin.name} label is cut to the half-box budget ${budget}`,
+        );
+        assert.ok(text.length <= budget, `${symbol.key}.${pin.name} label fits the half box`);
+        if (cut) {
+          truncated[side.name] += 1;
+          assert.ok(titles.includes(pin.name), `${symbol.key}.${pin.name} keeps its full name in a title`);
+        }
+        assert.equal(label.getAttribute('text-anchor'), side.anchor, `${symbol.key}.${pin.name} label anchor`);
+        // Pin labels sit below the title/subtitle text, never over it.
+        assert.ok(
+          Number(label.getAttribute('y')) >= Number(subtitle.getAttribute('y')) + 3,
+          `${symbol.key}.${pin.name} label is below the subtitle`,
+        );
+        return side.name === 'input'
+          ? side.x + text.length * ADVANCE
+          : side.x - text.length * ADVANCE;
+      });
+      for (const edge of extents[side.name]) {
+        if (side.name === 'input') assert.ok(edge <= width / 2, `${symbol.key} input label stays in the left half`);
+        else assert.ok(edge >= width / 2, `${symbol.key} output label stays in the right half`);
+      }
+    }
+    if (extents.input.length && extents.output.length) {
+      assert.ok(
+        Math.max(...extents.input) < Math.min(...extents.output),
+        `${symbol.key} input and output text areas do not overlap`,
+      );
+    }
+  }
+  assert.ok(truncated.input > 0, 'fpnew_top has a long input pin label');
+  assert.ok(truncated.output > 0, 'fpnew_top has a long output pin label');
 });
 
 test('a subtitle and an enable badge stay inside their own box', () => {
@@ -201,8 +339,10 @@ test('dragging a symbol snaps it to the grid and posts one move', () => {
   const moves = app.posted.filter((message) => message.type === 'move');
   assert.equal(moves.length, 1);
   assert.equal(moves[0].key, 'instance:u_named');
-  assert.equal(moves[0].x % 10, 0, 'snapped to the 10 px grid');
-  assert.equal(moves[0].y % 10, 0);
+  assert.ok(onPhase(moves[0].x), 'snapped to 4+8n in x');
+  assert.ok(onPhase(moves[0].y), 'snapped to 4+8n in y');
+  assert.equal(moves[0].x, before.x + 40, 'the 43 px drag snaps down to 5 grid steps');
+  assert.equal(moves[0].y, before.y + 40, 'the 37 px drag snaps up to 5 grid steps');
   assert.notEqual(moves[0].x, before.x);
   assert.deepEqual(captured, [1], 'the canvas captures the pointer so an outside pointerup returns');
   assert.deepEqual(released, [1], 'the end of the drag releases the capture');
@@ -215,6 +355,50 @@ test('dragging a symbol snaps it to the grid and posts one move', () => {
   refreshed.page.pointer('pointerdown', box, { clientX: 10, clientY: 10 });
   refreshed.page.pointer('pointerup', box);
   assert.equal(refreshed.page.posted.filter((message) => message.type === 'move').length, 0);
+});
+
+test('dragging a port row snaps it to 4+8n and posts one move', () => {
+  const { page: app } = page();
+  const graph = fixture('top');
+  const targets = [fixture('leaf')];
+  render(app, graph, { targets });
+  const diagram = app.$('diagram');
+  const captured = [];
+  const released = [];
+  diagram.setPointerCapture = (id) => captured.push(id);
+  diagram.releasePointerCapture = (id) => released.push(id);
+  const row = app.scene.buildScene(graph, { targets }).rows[0];
+  const group = byAttribute(diagram, 'data-key', row.key)[0];
+  assert.ok(group, `${row.key} is drawn`);
+  const body = all(group).find((element) => element.getAttribute('class') === 'body');
+  app.pointer('pointerdown', body, { clientX: 100, clientY: 100, pointerId: 2 });
+  app.pointer('pointermove', body, { clientX: 143, clientY: 137 });
+  app.pointer('pointerup', body, { pointerId: 2 });
+  const moves = app.posted.filter((message) => message.type === 'move');
+  assert.equal(moves.length, 1);
+  assert.equal(moves[0].key, row.key);
+  assert.ok(onPhase(moves[0].x), 'the row x snaps to 4+8n');
+  assert.ok(onPhase(moves[0].y), 'the row y snaps to 4+8n');
+  assert.equal(moves[0].x, row.x + 40);
+  assert.equal(moves[0].y, row.y + 40);
+  assert.deepEqual(captured, [2]);
+  assert.deepEqual(released, [2]);
+  assert.equal(byAttribute(diagram, 'data-key', row.key)[0].getAttribute('transform'), `translate(${moves[0].x} ${moves[0].y})`);
+});
+
+test('a drag that snaps back to its origin does not post a move', () => {
+  const { page: app } = page();
+  render(app, fixture('top'), { targets: [fixture('leaf')] });
+  const symbol = byAttribute(app.$('diagram'), 'data-key', 'instance:u_named')[0];
+  const body = all(symbol).find((element) => element.getAttribute('class') === 'body');
+  const original = symbol.getAttribute('transform');
+  app.pointer('pointerdown', body, { clientX: 100, clientY: 100, pointerId: 5 });
+  // A 3 px move is enough to start a drag, but both axes still snap to the
+  // origin's 4+8n cell, so the pointerup has nothing new to save.
+  app.pointer('pointermove', body, { clientX: 103, clientY: 103, pointerId: 5, buttons: 1 });
+  app.pointer('pointerup', body, { pointerId: 5 });
+  assert.equal(app.posted.filter((message) => message.type === 'move').length, 0);
+  assert.equal(byAttribute(app.$('diagram'), 'data-key', 'instance:u_named')[0].getAttribute('transform'), original);
 });
 
 test('a drag whose pointerup was lost stops moving and never saves', () => {
@@ -263,10 +447,18 @@ test('pointercancel and a lost capture discard the drag instead of saving it', (
 
 test('a stored point places the symbol and a foreign document says so', () => {
   const { page: app } = page();
-  render(app, fixture('top'), { targets: [fixture('leaf')], layout: { nodes: { 'instance:u_named': { x: 640, y: 220 } }, foreign: false, reason: 'ours' } });
+  render(app, fixture('top'), { targets: [fixture('leaf')], layout: { nodes: { 'instance:u_named': { x: 644, y: 220 } }, foreign: false, reason: 'ours' } });
   const symbol = byAttribute(app.$('diagram'), 'data-key', 'instance:u_named')[0];
-  assert.equal(symbol.getAttribute('transform'), 'translate(640 220)');
+  assert.equal(symbol.getAttribute('transform'), 'translate(644 220)');
   assert.equal(app.$('layout-state').textContent, 'layout saved per variant');
+
+  // A stored point that is still off-grid (for example from an older writer)
+  // is snapped before it is drawn: 642 -> 644 and 218 -> 220.
+  const offGrid = page();
+  render(offGrid.page, fixture('top'), { targets: [fixture('leaf')], layout: { nodes: { 'instance:u_named': { x: 642, y: 218 } }, foreign: false, reason: 'ours' } });
+  const snapped = byAttribute(offGrid.page.$('diagram'), 'data-key', 'instance:u_named')[0];
+  assert.equal(snapped.getAttribute('transform'), 'translate(644 220)');
+  assert.ok(onPhase(644) && onPhase(220));
 
   const foreign = page();
   render(foreign.page, fixture('top'), { targets: [fixture('leaf')], layout: { nodes: {}, foreign: true, reason: 'unsupported liveSchematic.preview version 2' } });

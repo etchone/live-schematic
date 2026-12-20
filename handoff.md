@@ -2,128 +2,109 @@
 
 ## 当前状态
 
-后端已验收启动索引、按需解析、`-f`/`-v` 文件列表、mtime 过期、rescan 清理、信号分析、参数变体、generate 层级、函数/task 访问、逻辑块、模块变体布局、同步复位和使能，以及 HTTP 大布局文档请求上限。VS Code 扩展通过离线回归和隔离桌面自动化验收。人工体验验收待做。
+后端已支持启动索引、按需解析、嵌套 `-f`/`-v` 文件列表、mtime 过期、rescan 清理、信号分析、参数变体、generate 层级、函数/task 访问、逻辑块、模块变体布局、同步复位、使能、文件列表热重载、宏展开源码映射和重复 RTL 输入诊断。VS Code 扩展支持模块预览、拖动布局保存、刷新恢复、托管后端和源码定位。
 
-Release 严格告警构建通过 18/18 组 CTest，输入检查通过 1/1 组测试，前端离线回归通过 91/91。后端使用 Slang C++ 12.2.0，只读 RTL、头文件和 v list，写入 SQLite。
+最近一次记录的后端全量 CTest 为 **21/21**；本轮前端离线回归 **142/142**。人工体验验收和全新工作区的完整构建验收仍需补做。
 
-详细需求、架构和设计记录见 [docs/README.md](<docs/README.md>)。扩展安装和使用见 [frontend/README.md](<frontend/README.md>)。
+详细需求、架构和设计记录见 [docs/README.md](<docs/README.md>)；扩展安装、使用和前端测试见 [frontend/README.md](<frontend/README.md>)。
 
-## 接手时需要知道的约束
+## 接手约束
 
-- 服务默认监听 `127.0.0.1:8080`，`--port 0` 时输出实际端口。
-- 启动只扫描普通源码的模块声明，不解析模块。首次请求 `GET /api/modules/<name>` 时以该模块为 top 解析依赖闭包。
-- `-v` 文件只在闭包触达时解析并补录索引。未触达的 `-v` 文件不入库。
-- 变体依赖文件 mtime 变化或删除时重新解析。`+incdir+`、`+define+` 或文件列表变化会使所有变体在下次请求时重算。
-- 解析发布在单个事务内完成。解析或写库失败时保留上一次成功提交的数据。
-- 参数覆盖只选择已经发布的变体。未知参数返回 `400`，模块或未发布组合返回 `404`，读取或 elaboration 失败返回 `422`，写库失败返回 `500`。
-- 布局按模块变体保存为完整 JSON 文档，与分析结果解耦。重解析不改写布局，暂时消失的变体恢复后保留原文档。
-- 逻辑块只由 REST 定义并由 SQLite 保存，后端不读取或写回 RTL 注释。
-
-路由、状态码、表结构和分析语义以 [docs/BACKEND_ARCHITECTURE.md](<docs/BACKEND_ARCHITECTURE.md>) 为准。
+- 后端默认监听 `127.0.0.1:8080`，`--port 0` 输出实际端口。
+- 启动只扫描普通源码的模块声明；首次请求模块时按需解析依赖闭包。`-v` 文件在闭包触达时解析并补录索引。
+- 变体依赖文件 mtime、文件列表、`+incdir+`/`-I` 或 `+define+`/`-D` 变化后，在下次请求时重新计算。
+- 解析发布在单个事务内完成；解析或写库失败时保留上一次成功提交的数据。
+- 参数覆盖只选择已发布变体；错误状态码和接口语义以 [docs/BACKEND_ARCHITECTURE.md](<docs/BACKEND_ARCHITECTURE.md>) 为准。
+- 布局按模块变体保存为完整 JSON 文档，与分析结果解耦；重解析不改写布局。
+- 逻辑块由 REST 定义并由 SQLite 保存，后端不读取或写回 RTL 注释。
 
 ## 验收命令
 
-在工作区根目录执行。默认构建不需要任何 `-D` 参数，也不需要预先安装或指向 Slang、SQLite、Pistache、nlohmann-json：configure 时按固定版本下载进 `backend/build/_deps`，之后离线复用。
+在工作区根目录执行：
 
 ```bash
 cmake -S backend -B backend/build
 cmake --build backend/build --parallel 4
 PYTHONDONTWRITEBYTECODE=1 ctest --test-dir backend/build --output-on-failure
+
+cd frontend
+npm test
 ```
 
-CoralNPU 固定样例是测试输入，不是构建依赖：构建系统不认识它。`ctest` 先运行 `backend_coralnpu_checkout` fixture setup，由 [prepare_coralnpu.py](<backend/tests/prepare_coralnpu.py>) 按固定提交下载到 `backend/build/fixtures/coralnpu`（约 30 MB）；下载失败时该步骤打印 `SKIP` 并以 0 退出，依赖它的两个用例各自跳过。本机需要代理时导出 `ALL_PROXY` 或 `https_proxy` 后重新运行。
+默认构建在 configure 时按固定版本获取依赖并缓存到 `backend/build/_deps`。CoralNPU 是测试输入，不是构建依赖；下载失败时相关用例应标为 `Skipped`。
 
-重点回归包括 [test_on_demand.py](<backend/tests/test_on_demand.py>)、[test_rescan.py](<backend/tests/test_rescan.py>)、[test_struct_types.py](<backend/tests/test_struct_types.py>)、[test_module_layouts.py](<backend/tests/test_module_layouts.py>) 和前端 [README.md](<frontend/README.md>) 中的 `npm test`。
-
-## 已知待确认事项
-
-- `packed struct` 的成员级定义、成员路径和查询视图暂缓，设计入口为 [docs/STRUCT_TYPES_DESIGN.md](<docs/STRUCT_TYPES_DESIGN.md>)。
-- Slang 顶层 API 不支持合成未出现的顶层参数组合。
-- 额外编译选项、无默认值顶层参数和同步复位有效极性仍待确认。
-- 布局并发写入、版本检查、孤儿对象清理和子模块展开上下文仍待确认。
-- 普通源码 `package` 中类型变化的依赖过期范围已独立复现，恢复结构化类型节点时一并处理。
-
-## 自动布局节点
-
-用户已确认采用分层布局方案。首节点已用 Tarjan SCC 缩点真实环路，再在缩点 DAG 上按最长依赖路径分层；普通数据边参与层级，时钟和复位仅作控制连线。当前列内按名称稳定排序，固定坐标作为硬约束占位，自动节点避让固定和自动矩形。环内反馈网标记为 `feedback` 并路由至低于符号的底部通道；普通正交主干做非端点符号穿越检测。用户逻辑块分组暂不纳入。
-
-首个实现节点保持 `buildScene(graph, { targets, fixed })`、`routes(scene)` 和 `liveSchematic.preview` v1 兼容，不改后端 REST、SQLite schema 或布局文档结构。自动坐标不写回布局文档，已保存坐标保持绝对位置，新节点自动放置。`routes(scene)` 会按当前节点和线路边界扩展 scene 尺寸，保证拖动后的 viewBox 不裁切；尺寸只增不减。
-
-本节点验收覆盖以下不变量
-
-- 普通数据边 driver 层级低于 consumer；SCC 内反馈边明确标记并走底部通道。
-- 自动节点不与固定节点或其他自动节点重叠；固定节点坐标保持不变。
-- 正交连线不穿过非端点符号，反馈通道低于所有符号底边。
-- 输入端口在左、输出端口在右，语义相同的输入产生确定布局。
-前端离线回归 **72/72 通过**（本节点当时；托管后端进程加入后共 91/91）。分轨按已占用线段选择主干和底部通道，优先保留 8 px 间距。同一线网可以共用主干，异网的正交交叉仍可能出现。拖动时连线和箭头跟随引脚实时更新。固定坐标堵住引脚或超出有限搜索范围时，仍可能出现重叠或穿箱。
-
-隔离 VS Code 桌面自动化已直接检查 `demo` 的 SVG，初次打开、拖动保存和刷新恢复三个状态均无异网共线重叠。参见 [分轨后的全宽预览](<frontend/test/desktop/assets/screens/routes-release-20261209-222024/05-full-width-page.png>)。复跑时使用新标签保留之前的产物。
+桌面回归：
 
 ```bash
 cd frontend
-node test/desktop/verify-routes-local.cjs --label routes-local-$(date +%Y%m%d-%H%M%S)
-```
-
-## 桌面验收脚本
-
-脚本在 `frontend/test/desktop/`，随仓库跟踪；重型资产（VS Code 1.149.0、Xvfb、npm 依赖）不入库，由 `setup.cjs` 一键下载重建。新环境先执行一次 `node test/desktop/setup.cjs`，已就绪时它是空操作。
-
-`verify-desktop.cjs` 在隔离 Xvfb + 真实 VS Code 中安装 VSIX 并操作真实 webview，覆盖打包保真、网格、端口、正交连线、拖动保存、刷新恢复、源码定位和错误面板。两种模式：
-
-```bash
-cd frontend
-
-# 外接已运行的后端（默认），脚本自己拉起被测后端
+node test/desktop/setup.cjs
 node test/desktop/verify-desktop.cjs --label desktop-ext-$(date +%Y%m%d-%H%M%S)
-
-# 扩展托管：由扩展按 backendExecutable/filelist/database 自己拉起后端
 node test/desktop/verify-desktop.cjs --hosted --label desktop-hosted-$(date +%Y%m%d-%H%M%S)
 ```
 
-默认后端指向 `backend/build/http-limit-verify-20261209`（可用 `--backend` 覆盖）。运行时在 `assets/` 下生成临时工作目录、`live-schematic-<label>.vsix` 和 `screens/<label>/` 截图。`--hosted` 额外断言扩展启动的进程命令行、工作目录、自动建库、布局写入该后端，以及关闭编辑器后进程被回收；参照后端用独立 `ref.db`，不与托管后端共享 SQLite 文件。用法和资产准备见 [frontend/test/desktop/README.md](<frontend/test/desktop/README.md>)。
+## 自动布局
 
-后续再评估层内重心排序、端口按连接位置排序和有限局部优化。用户逻辑块容器、重复名称稳定身份、布局版本检查、并发写入和负坐标语义仍列为独立待确认事项。
+当前布局采用分层方案：
 
-## HTTP 请求体上限节点
+- 普通数据边构成依赖图，时钟和复位只作为控制连线。
+- Tarjan SCC 将真实环路缩点，再在缩点 DAG 上按最长依赖路径分层。
+- 自动节点在列内确定性放置，并避让已保存坐标和其他节点；已保存坐标保持绝对位置。
+- 环内网络标记为 `feedback`，优先走所有符号下方的反馈通道。
+- `buildScene(graph, { targets, fixed })`、`routes(scene)` 和 `liveSchematic.preview` v1 保持兼容；自动坐标不写回布局文档。
+- 普通连线使用正交 A* 布线，避开非端点符号、端口行和异网共线；拖动后重新计算引脚和画布边界。
 
-Pistache HTTP handler 的请求解析上限设置为 16 MiB。该限制按完整请求缓冲计数（请求行和头部也占用额度），所以实际请求体可用空间略小于 16 MiB。超限在 parser 层返回 413 和非空纯文本诊断，发生在路由与服务调用之前；超限写入不会改变数据库。没有为此引入自定义 parser 或 HTTP 错误栈。
+层内重心排序和纵向坐标对齐已实现。排序只使用跨层普通数据边，双向重心扫描减少层间交叉；纵向位置优化改为单轮有限候选，只在自动节点初始位置和数据边目标中位高度之间选择，避免多轮迭代造成级联。固定节点和固定端口仍是硬约束，自动节点避让固定框和其他自动节点；非固定邻居的对齐目标限制在自动节点初始位置附近。真实 `fpnew_top` 对比：跨层引脚纵差由 78142 降至 50336，画布高度为 2264，自动节点重叠为 0。
 
-新增布局文档尺寸回归：大于 1 MiB 的 JSON 文档经 `PUT /api/modules/<name>/layout` 后，通过专用 GET、模块图 GET 和 SQLite 原文均一致；超过请求限制的 PUT 返回 413，完整数据库快照和布局行保持不变。Release 严格告警独立构建通过，全量 CTest **18/18**；`backend_module_layouts` 覆盖上述场景。
+路由在现有占用和避障规则上增加了有限主干候选评分：可行候选优先选择曼哈顿长度较短、线段较少的路线，底部通道仍是兜底。经过异网闭区间冲突修复后，旧版较低的线长测量作废；当前严格结果见下。
 
-本节点改动已提交。后端子模块修改为 `src/http/server.cpp` 与 `tests/test_module_layouts.py`；主仓库另有自动布局节点的前端和交接记录改动。独立构建目录为 `backend/build/http-limit-verify-20261209`。
+开发期统一几何网格已实现：GRID=8，实例/端口矩形左上角为 `4+8n`，实例宽高为 8 的倍数，实例引脚中心和端口中心落在 `8n` 线网轨道，自动层列间距当前为 312、自动节点间距为 16，PIN_TOP=44、PIN_ROW=16、ROW_HEIGHT=24。用户拖动、布局读写均吸附到 `4+8n`；固定开发期坐标读取时同样吸附，不保留旧数据库迁移逻辑。符号左右两侧引脚标签各自限制在半框宽度内，完整名称保留在 tooltip。前端离线回归 **142/142**。
 
-## VSIX 重新打包
+真实 `fpnew_top` 当前采用通用 8 px A* 共享树路由。各网预占引脚逃生 stub，A* 将符号、端口行、外来引脚和异网已占区间作为障碍；共线段合并，消费端 stub 从左侧水平进入以保持箭头方向。布局层列间距为 312、自动节点间距为 16；固定坐标与 4 层依赖关系不变。禁止按 fpnew 网络名或坐标写特例。
 
-`frontend/live-schematic-0.1.0.vsix` 按当前源码重新生成（13 个运行时文件，产物与工作树逐字节一致，`src/process.js` 已入包，`test/` 被 `.vscodeignore` 排除）。VSIX 由 `frontend/.gitignore` 的 `*.vsix` 忽略，不入库，需要时用 `test/desktop/node_modules/.bin/vsce` 重新打包。打包时 `README.md` 内指向仓库的相对链接会让 vsce 报错，已改为纯文本路径。人工体验验收仍待做。
+本轮真实页面验收命令：`node backend/build/layout-review/review.js --label fpnew-gap16-round7`。截图为 `backend/build/layout-review/fpnew-gap16-round7.png`，完整指标为同目录 JSON。结果：35 symbols、22 rows、4 layers、42 routes，画布 1716×2180；唯一线长 66760、合并段数 552、拐点 510；原始段数 575。严格异网闭区间重叠 0、节点重叠 0、非端点框穿越 0、全局底部通道 0。相比间距 24，线长减少 1792、画布高度减少 160，拐点增加 5。前端测试 **140/140**。
 
-## 全新工作区无参数构建（验收进行中）
+默认参数的 `fpnew_fma` 也用同一套通用方法验收。输入图由本地固定的 fpu-tune checkout 离线生成，来源、命令和哈希记录在 `backend/build/layout-review/fpnew_fma-capture.json`。结果截图为 `backend/build/layout-review/fpnew-fma-gap16-round7.png`：111 symbols、24 rows、31 layers、135 routes，画布 10140×1884；唯一线长 209236、合并段数 791、拐点 656；原始段数 836。同网重复覆盖为 0。严格异网闭区间重叠、节点重叠、非端点框穿越和全图底部绕线均为 0，页面渲染检查通过。
 
-本节点把依赖获取移入 configure：`FetchContent` 固定 Slang v12.2（附注 tag 剥离到提交 `1130e4d42f799d2915b3253dfa9ff429f8cd3e14`，与旧本地前缀同一提交）、SQLite 3.46.1 amalgamation、Pistache 0.4.26 和 nlohmann-json 3.12.0；URL 依赖带 SHA256 和 `DOWNLOAD_EXTRACT_TIMESTAMP`，Slang 自己的 fmt、boost::regex、tomlplusplus、mimalloc 由它的 `external/CMakeLists.txt` 获取。工程加入 C 语言以编译 sqlite3 amalgamation；`CMAKE_POLICY_VERSION_MINIMUM=3.5` 只为放行 Pistache 内置 rapidjson 的旧版本要求。旧 CMake 中针对单 ABI 安装包修正 `SLANG_DEBUG` 的代码删除，Slang 与本工程现在在同一构建树内编译。
+此前间距 8 候选虽让两个真实图画布和线长下降，但双节点反馈环回归失败，故恢复 16。本轮继续尝试间距 12，141 项中 10 项失败，自动符号偏离 `4+8n` 相位、固定邻居避让失败，且 top/fma 分别出现 `op_i`/`addend_sticky_bits` 无路由；已逐字节恢复 16。
 
-CoralNPU 由测试时的 fixture setup 准备，见「验收命令」一节。CTest 当前注册 20 项：18 组后端回归、`backend_coralnpu_checkout` fixture 和 `backend_coralnpu_skip_contract`。
+随后修复了截图中可见的符号左右 pin 标签相撞：输入、control 与输出标签分别限制在本侧约 `symbol.width/2-18` 的文本预算内，截断名称仍可通过 title 查看。回归新增真实图长 pin 名称布局断言；前端测试 **141/141**。真实页面复核命令：`node backend/build/layout-review/review.js --scene frontend/media/scene.js --graph backend/build/layout-metrics/fpnew-graph.json --label fpnew-gap16-final-round9`，画布 1716×2180，线长 66760、552 段、510 拐点，所有严格冲突指标为 0，渲染检查通过。
 
-端到端验收尚未完成。此前干净副本里无参数 configure 和构建成功过，但当时测试脚本仍是旧的 fixture 逻辑，之后加入的 fixture 改动和 `DOWNLOAD_EXTRACT_TIMESTAMP` 尚未经过一次完整构建与全量 CTest。下一步用 `git clone` 加 `git submodule update --init` 得到全新工作区，按「验收命令」复跑，把退出码、CTest 汇总和实际用例数补进本节。
+用户明确自动节点间距是全局最低约束：相邻符号框间距不得小于 16 px，可按对齐目标增大；固定节点坐标保持硬约束。本轮把重心扫描从 4 轮前向优先改为 2 轮前向优先（仅 `pass < 4` → `pass < 2`），未改变间距、相位、固定点或路由。反转扫描顺序、1 轮扫描和中位邻居排序等候选因增加线长/拐点或无法布通被拒绝。独立复核 `fpnew_top` 保持 66760/552/510；`fpnew_fma` 线长从 209236 降至 209068，段数 791、拐点 656 不变，画布 10140×1884。两图实际同列相邻框最小间距均为 16，无低于 16 的相邻框，相位违规为 0；严格冲突、节点重叠、非端点框穿越、同网重复和底部绕线均为 0。最终页面产物为 `backend/build/layout-review/fpnew-order2-round10.png` 与 `fpnew-fma-order2-round10.png`，前端回归 **141/141**。
 
-## 2026-12-19 回归修复与审查
+针对 `simd_mask` 底部绕线与列内拥挤的诊断：`simd_mask` 由第 1 列 `y=1748` 的 assign 块驱动，四个消费端位于第 3 列 `y=568/928/1288/1648`；`simd_mask_i` 本身从输入行直达该块，长线来自 `simd_mask` 的扇出树。保持 `fpnew_top` 其余节点不变，把最下方第 3 列实例下移 144 px 到 `y=1508` 虽能与驱动块输出同高，但总曼哈顿线长从 66760 上升至 69424（+2664），`simd_mask` 线长仍为 1828，只减少 2 个合并段；因为该实例另外 12 条连接多指向上方的仲裁/输出块，会同时变长。直接下移整体不划算。
 
-前端拖动现在在稳定画布节点捕获指针；丢失释放状态、`pointercancel` 或 capture 丢失时回滚临时坐标，不发送布局写入。`frontend/test/page.test.js` 覆盖捕获释放、丢失 `pointerup` 和取消路径。前端离线回归 **93/93** 通过。
+同时验证了放宽纵向对齐窗口和按实际邻居 y/pin 目标重排层的通用候选：`ALIGN_WINDOW` 128/160 均保持 16 px 最低间距、141/141 测试和全部严格指标通过，但 `fpnew_top` 线长升至 67608/68136、`fpnew_fma` 升至 209596/209676，未采用；按邻居中心或 pin 目标重排层的两个候选也分别将 top 线长升至 67368/67360、fma 升至 209988/211060，均恢复基线。共享树 5 种种子策略也全部因无路由或指标退化被拒绝。当前生产源码保持在 `sha256 bd80e6d...`，真实基线不变：top 66760/552/510，fma 209068/791/656，前端回归 **141/141**。
 
-CoralNPU fixture 下载失败和依赖用例找不到固定 checkout 时统一返回 77，CTest 将 setup、manifest 与 graph 测试标为 `Skipped`；新增 `backend_coralnpu_skip_contract` 检查返回码和 CTest 注册属性，避免离线时把未执行的覆盖误报成 Passed。独立 `BUILD_SERVER=OFF` 构建中，使用 `env PATH=/nonexistent PYTHONDONTWRITEBYTECODE=1 /usr/bin/ctest --test-dir backend/build/review-inputs-dEFTgr -R 'backend_(coralnpu|input_contract)' --output-on-failure` 验证 checkout 与 manifest 为 Skipped，输入契约和跳过契约通过。另在既有 Release 构建跳过 CoralNPU 后端用例 **16/16** 通过；新 CTest 注册尚未在完整 `BUILD_SERVER=ON` 构建中全量验收。
+随后实现的通用 span-score 列内局部搜索已合入：不再让每层固定按重心序号堆叠，而是对每层自动符号尝试单点插入重排；评分是每条网络全部端点（含端口行和驱动/消费符号）的纵向跨度之和，高扇出共享树只计一次纵向跨度，不再按成对边重复加权。固定节点由固定坐标保留，自动节点继续满足层级/列、4+8n 相位、全局最低间距 16 px 和避重叠约束；搜索最多 100 步，完全确定的键序 tie-break，不依赖后端数组顺序。独立复核命令：`node backend/build/layout-review/review.js --scene frontend/media/scene.js --graph backend/build/layout-metrics/fpnew-graph.json --label fpnew-span-round12`，fma 用 `fpnew_fma-graph.json`/`fpnew-fma-span-round12`。结果：top 画布 1716×2180、线长 63920、合并段 531、拐点 489、原始段 558；fma 画布 10140×1884、线长 203668、合并段 774、拐点 639、原始段 831。相对上一基线 top 线长下降 2840、拐点下降 21；fma 线长下降 5400、拐点下降 17。两图严格冲突/重叠/穿框/底部绕线/同网重复覆盖均为 0，最低间距 16 px，相位错误 0，前端回归 **141/141**。代价是搜索使 `fpnew_top` buildScene 约 387 ms、`fpnew_fma` 约 4083 ms，后续可评估缓存或增量评分。
 
-审查发现 `project_service.cpp` 对未命中的模块重复扫描 `-v` 文本声明，属于未量化的纯性能问题，当前无已知正确性影响。本节点不改生产代码；后续若评估，应惰性按库快照缓存并在 `admit()` 刷新时失效，同时保留 rescan 的 `gone` 保护，另补运行中 `-v` 文本变化回归和独立基准。人工体验验收及全新工作区完整构建验收仍待做。
+随后又加入通用自动端口行对齐：在符号列完成布局后，输入和输出自动行分别按连接符号全部引脚（含 controls）的绝对 y 中位（偶数取下中位）计算目标 top，再按目标排序并保持左右侧、4+8n、最低间距 16；固定行和固定符号保持硬约束。独立网页复核：`node backend/build/layout-review/review.js --scene frontend/media/scene.js --graph backend/build/layout-metrics/fpnew-graph.json --label fpnew-rowalign-round13`（fma 用 `fpnew_fma-graph.json`、`fpnew-fma-rowalign-round13`）。结果 top 线长 62040、合并段 514、拐点 472、原始段 551；fma 线长 198204、合并段 727、拐点 592、原始段 804。两图严格异网冲突、节点重叠、非端点穿框、同网重复覆盖及底部绕线均为 0，同列相邻框最小间距 16、相位违规 0，页面渲染通过；新增端口行跟随符号高度并避让固定行的通用回归，前端回归 **142/142**。当前 buildScene 耗时约 top 407 ms、fma 3934 ms；后续重点是评估复杂搜索的缓存或增量评分。
 
-## 2026-12-19 Filelist 热重载与兼容语法
+同一轮还修复了 `rowAt` 的全局最低间距判断：此前只查框重叠，两个自动行目标恰好相隔一个行高时会产生 0 px 间距；现在对横向投影重叠的任何已放置框要求竖向间距不小于 `SYMBOL_GAP`，冲突时继续下移。修复保持当前指标不变。随后让 span-score 的端口行模拟采用与实际布局相同的目标与间距规则：`fpnew_top` 线长 61968（-72）、合并段 521（+7）、拐点 479（+7）；`fpnew_fma` 线长 196092（-2112）、合并段 702（-25）、拐点 567（-25）。综合两图线长减少 2184、合并段减少 18、拐点减少 18；两图严格冲突/重叠/穿框/底部绕线/同网重复覆盖均为 0，最低间距 16、相位违规 0，142/142 回归通过。产物为 `backend/build/layout-review/fpnew-rowscore-round14.png` 与同前缀 JSON。算法只按连接结构评分和重排，没有按模块名、网络名或固定坐标写特例。
 
-filelist 支持 `-I path`、`-Ipath` 和 `-D NAME[=value]`、`-DNAME[=value]`，分别归一到 `+incdir+` 与 `+define+` 的同一有序配置；等价改写不使分析缓存失效。VS Code 预览 Refresh 和 Refresh 命令先调用 `POST /api/reload`，成功后只重取当前面板的模块图；首次打开、子模块读取和设置变更不触发 reload。
+第 15 轮还验证了单网拆线重布原型：在当前网络顺序下所有网络重布结果都与原路由逐字节相同，线长/段/拐点无收益且路由耗时上升，因此未合入。随后收紧输入端口行到第一列符号的水平走廊：列坐标改为从输入行右边缘加列间间距起算，使首列与列间走廊均为 136 px，自动符号列整体左移 48 px，固定坐标不变。独立真实页面验收：top 画布 1668×2180、线长 60816、合并段 511、拐点 469（相对上轮线长 -1152、段/拐点各 -10）；fma 画布 10092×1884、线长 195612、合并段 702、拐点 567（线长 -480）。两图严格异网冲突、节点重叠、非端点框穿越、同网重复覆盖和底部绕线均为 0，最小横向框间距 96、纵向间距 16，相位错误 0，页面渲染通过，前端回归 **142/142**。产品验证之后由用户要求停止；该轮改动已提交。
 
-`POST /api/reload` 重读启动时的根与嵌套清单。有效配置未变时返回 `{"changed":false}` 且不访问数据库；变化时在单个事务中更新声明索引、清理失去清单证据的分析模块、失效依赖记录并保留布局，不执行 elaboration。候选状态读取或数据库提交失败时保留旧状态（分别返回 422/500）。当前 SQLite 连接的临时 `reload_proof` 记录尚未接纳 `-v` 声明的既有模块证明，避免连续刷新丢失清理证据；未接纳的库文件仍不进入声明索引。
+本轮受控转弯代价实验没有合入生产代码：A* 转弯惩罚从 `GRID*2` 提高到 `GRID*4` 后，`fpnew_top`/`fpnew_fma` 线长分别变为 69336/217260，均高于当前基线；提高到 `GRID*10` 时 `fpnew_top` 无法布通 `opgrp_outputs`。当前仍保留 `GRID*2`，避免用更少拐点换取更长线或失去可行性。
 
-真实 `fpu-tune` 工程只在 `backend/build/reload-exec/real/fpu-tune` 临时副本上验收，原始 `cvfpu.f` SHA256 前后相同。临时清单移除了 21 个 common_cells 测试平台条目和 2 个独立 `.svh` 条目，并在刷新时添加 `-I third_party/cvfpu/src/common_cells/include`。实测最初 `GET /api/modules/fpnew_top` 返回缺失 `registers.svh` 的 422；同一后端进程接受 reload（changed=true）后 graph 返回 200，包含 22 个端口、5 个实例、42 个 net、30 个 block。无改动 reload 返回 changed=false；无效清单返回 422 后旧 graph 仍可查询，PID 和监听端口全过程不变。
+上一轮只调整 A* 等价代价路径的方向优先级，从 `E,S,W,N` 改为通用的 `W,N,E,S`，没有改变代价、障碍、网间顺序或布局。当前真实基线为 `fpnew_top` 线长 69032、宽 1748；`fpnew_fma` 线长 216468、宽 10388。两图严格异网冲突、节点重叠、非端点框穿越、同网重复覆盖和全局底部绕线均为 0。
 
-宏展开生成的语法节点源码位置映射到宏调用点，避免 Slang 虚拟宏 buffer 的空路径导致发布失败；`backend_macro_source_ranges` 对此回归。独立 Release 离线构建成功，全量 CTest **21/21** 通过，前端离线测试 **108/108** 通过。构建、CTest 和真实工程详细记录位于 `backend/build/reload-exec/exec/logs/`。
+本轮把自动层列间距从 320 降到 312，固定节点布局策略和固定坐标完全不变。独立命令：`node backend/build/layout-review/review.js --scene frontend/media/scene.js --graph backend/build/layout-metrics/fpnew-graph.json --label fpnew-column312-round6`，fma 用同命令替换 graph/label。前端回归 **140/140**；top 线长 68552、画布 1716×2340，fma 线长 211452、画布 10140×2020；两图严格冲突、重叠、穿框、底部绕线均为 0。相较 320 列距，top 线长减少 480、宽度减少 32；fma 线长减少 5016、宽度减少 248。再降到 304 时 top 的 `opgrp_outputs` 无路由，故保留 312。
 
-## 2026-12-19 SourceManager 重复输入诊断
+本轮还删除了确认无调用者的旧 trunk/channel fallback 代码和过时注释；A*、引脚 stub、严格占用、网间排序和所有常量值均未改变。清理后独立复核 `fpnew_top` 与 `fpnew_fma` 仍分别为 68552/211452 线长，页面检查通过，所有严格冲突、重叠、穿框和底部绕线均为 0；前端回归仍为 **140/140**。
 
-解析阶段现在会在 Slang `SourceManager` 之前识别两类重复 RTL 输入：同一路径在 filelist 中重复列出，以及某个文件已由 `` `include `` 加载后又作为 filelist source 列出。两类错误均返回 **422**，诊断包含规范化冲突路径、`duplicate RTL source buffer` 和移除重复 filelist 条目的建议；显式头文件位于包含它的源文件之前或之后都能给出相同诊断。未知异常仍保持原有 500 行为。
+用户逻辑块分组、端口排序、布局版本检查、并发写入、孤儿对象清理、负坐标语义和子模块展开上下文仍未裁定。
 
-`backend_preprocess` 新增回归覆盖普通头文件、纯宏头文件、两种列表顺序、重复普通源、正常共享 include、数据库快照不变，以及同一进程 reload 修复后继续查询。后端 `.build/` 已加入 `backend/.gitignore`。独立构建成功，定向回归 **1/1**，全量 CTest **21/21** 通过。
+## 下一节点：连线后实例摆放更新
+
+用户已确认作为下一节点：当前流程是 `buildScene` 摆放后一次性 `routes` 布线，真实路由结果不反过来影响实例摆放；下一节点要让实例摆放根据连线结果继续更新。迭代轮次、收敛条件、固定坐标约束、确定性和性能预算待在节点开始时定义并验收；不得按模块名、网络名或坐标写特例。
+
+## 已知待确认事项
+
+- `packed struct` 成员级定义、成员路径和查询视图暂缓，设计入口为 [docs/STRUCT_TYPES_DESIGN.md](<docs/STRUCT_TYPES_DESIGN.md>)。
+- Slang 顶层 API 不支持合成未出现的顶层参数组合。
+- 额外编译选项、无默认值顶层参数和同步复位有效极性仍待确认。
+- 普通源码 `package` 中类型变化的依赖过期范围待在结构化类型节点一并处理。
+
+## 预览界面待办
+
+- 清理预览中的冗余标签，先盘点重复显示的信息，再确定保留位置和提示方式。
+- 支持双击端口、实例和线网，跳转到对应 RTL 文件及行号；需要补齐端口和线网的源码范围发布，并定义无定位信息时的提示语义。

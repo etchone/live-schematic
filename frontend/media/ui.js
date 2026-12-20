@@ -24,8 +24,10 @@
   'use strict';
 
   const NS = 'http://www.w3.org/2000/svg';
-  const GRID = 10;
   const ARROW = 7;
+  const { GRID, snapPhase } = window.LiveSchematicScene;
+  const PHASE = GRID / 2;
+  const snap = (value) => Math.max(PHASE, snapPhase(value));
 
   // The page renders inside a themed webview; webview.css stamps whether the
   // theme is dark on the body, which is all the computed colours need.
@@ -115,12 +117,16 @@
     // A symbol is one column wide and the column on its right holds the next
     // symbols, so a label must never draw past its box. The page cannot measure
     // a text run before the renderer has drawn it, so each label is cut to a
-    // character budget from the advance of the font the CSS declares: 5.2 px per
-    // character at 10.5 px, 7.2 at 12.5 px bold. A cut label keeps its full text
-    // as a tooltip, which is also what hovering a box gives a reader.
+    // character budget from the advance of the font the CSS declares: 5.6 px per
+    // pin label character at 10.5 px, 5.2 for a subtitle at 10.5 px, 7.2 at
+    // 12.5 px bold. A cut label keeps its full text as a tooltip, which is also
+    // what hovering a box gives a reader.
     //   176 px box − 10 px left inset − 8 px slack.
     const INNER = 158;
     const budget = (advance) => Math.max(4, Math.floor(INNER / advance));
+    // Input and output labels share a row, so each side gets half the box minus
+    // the inset and slack around its pin, and the two runs never meet.
+    const pinBudget = (symbol) => Math.max(4, Math.floor((symbol.width / 2 - 18) / 5.6));
     const fit = (text, max) => (text.length <= max ? { text, full: null } : { text: `${text.slice(0, max - 1)}…`, full: text });
     // The subtitle of a box: `line N · <edge> <clock>` for a block, the target
     // name for an instance. The full domain label, with reset and reset kind,
@@ -129,7 +135,7 @@
       const text = symbol.kind === 'block' ? `line ${symbol.line === null ? '?' : symbol.line} · ${symbol.domainSummary}` : symbol.name;
       return fit(text, budget(5.2));
     }
-    const pinLabel = (name) => fit(name, budget(5.6) - 2);
+    const pinLabel = (name, symbol) => fit(name, pinBudget(symbol));
 
     function gridPattern() {
       const defs = svgNode('defs', {}, $('diagram'));
@@ -173,8 +179,8 @@
       if (!selection || (selection.kind !== 'symbol' && selection.kind !== 'row')) return;
       const item = selection.kind === 'symbol' ? state.scene.symbols.find((symbol) => symbol.key === selection.key) : state.scene.rows.find((row) => row.key === selection.key);
       if (!item) return;
-      const width = selection.kind === 'symbol' ? item.width : 128;
-      const height = selection.kind === 'symbol' ? item.height : 26;
+      const width = selection.kind === 'symbol' ? item.width : item.width2;
+      const height = item.height;
       const layer = svgNode('g', { class: 'handles' }, $('diagram'));
       svgNode('rect', { x: item.x - 4, y: item.y - 4, width: width + 8, height: height + 8, class: 'selection-outline' }, layer);
       const points = [
@@ -225,13 +231,13 @@
       }
       for (const pin of [...symbol.inPins, ...symbol.controls]) {
         svgNode('rect', { x: -3, y: pin.dy - 2.5, width: 6, height: 5, class: `port-dot${pin.role ? ' control' : ''}` }, group);
-        const label = pinLabel(pin.name);
+        const label = pinLabel(pin.name, symbol);
         svgNode('text', { x: 9, y: pin.dy + 4, class: pin.role ? 'pin-control' : 'pin-label', text: label.text }, group);
         if (label.full) svgNode('title', { text: label.full }, group);
       }
       for (const pin of symbol.outPins) {
         svgNode('rect', { x: symbol.width - 3, y: pin.dy - 2.5, width: 6, height: 5, class: 'port-dot' }, group);
-        const label = pinLabel(pin.name);
+        const label = pinLabel(pin.name, symbol);
         svgNode('text', { x: symbol.width - 9, y: pin.dy + 4, class: 'pin-label', 'text-anchor': 'end', text: label.text }, group);
         if (label.full) svgNode('title', { text: label.full }, group);
       }
@@ -249,14 +255,16 @@
         role: 'button',
         'aria-label': `${row.direction} port ${row.name}${row.domainLabel ? `, ${row.domainLabel}` : ''}`,
       }, parent);
-      svgNode('rect', { width: 128, height: 26, class: 'body' }, group);
+      const width = row.width2;
+      const height = row.height;
+      svgNode('rect', { width, height, class: 'body' }, group);
       const colour = domainColour(row.domainKey);
       if (colour) group.style.setProperty('--domain', colour);
-      svgNode('rect', { x: 0, y: 0, width: 3, height: 26, class: 'domain-bar' }, group).style.fill = colour || 'var(--vscode-descriptionForeground)';
+      svgNode('rect', { x: 0, y: 0, width: 3, height, class: 'domain-bar' }, group).style.fill = colour || 'var(--vscode-descriptionForeground)';
       const size = fit(row.width === null || row.width === 1 ? row.name : `${row.name}[${row.width}]`, 18);
       svgNode('text', { x: 9, y: 17, class: 'label', text: size.text }, group);
       if (size.full) svgNode('title', { text: size.full }, group);
-      svgNode('text', { x: 121, y: 17, class: 'tag', 'text-anchor': 'end', text: row.direction === 'input' ? 'in' : 'out' }, group);
+      svgNode('text', { x: width - 7, y: 17, class: 'tag', 'text-anchor': 'end', text: row.direction === 'input' ? 'in' : 'out' }, group);
       if (row.domainLabel) svgNode('title', { text: row.domainLabel }, group);
     }
 
@@ -425,8 +433,8 @@
 
     let pressed = null;
     const canvas = $('diagram');
-    const redraw = (symbol) => {
-      for (const pin of [...symbol.inPins, ...symbol.controls, ...symbol.outPins]) pin.point = symbol.pointOf(pin);
+    const redraw = (item) => {
+      if (item.pointOf) for (const pin of [...item.inPins, ...item.controls, ...item.outPins]) pin.point = item.pointOf(pin);
       state.routes = window.LiveSchematicScene.routes(state.scene);
       draw();
     };
@@ -439,21 +447,26 @@
       }
       if (!drag.moved) return;
       if (!save) {
-        drag.symbol.x = drag.originX;
-        drag.symbol.y = drag.originY;
-        redraw(drag.symbol);
+        if (drag.item.x !== drag.originX || drag.item.y !== drag.originY) {
+          drag.item.x = drag.originX;
+          drag.item.y = drag.originY;
+          redraw(drag.item);
+        }
         return;
       }
-      api.postMessage({ type: 'move', key: drag.symbol.key, x: drag.symbol.x, y: drag.symbol.y });
+      if (drag.item.x === drag.originX && drag.item.y === drag.originY) return;
+      api.postMessage({ type: 'move', key: drag.item.key, x: drag.item.x, y: drag.item.y });
       write($('status'), state.layout.foreign ? 'Moved on screen only: the stored layout document is read only.' : 'Saving position…');
     };
     root.addEventListener('pointerdown', (event) => {
       if (!state.scene || event.button !== 0) return;
       const target = targetOf(event.target);
-      if (!target || target.kind !== 'symbol') return;
-      const symbol = state.scene.symbols.find((candidate) => candidate.key === target.key);
-      if (!symbol) return;
-      pressed = { symbol, x: event.clientX, y: event.clientY, originX: symbol.x, originY: symbol.y, pointerId: event.pointerId, moved: false };
+      if (!target || (target.kind !== 'symbol' && target.kind !== 'row')) return;
+      const item = target.kind === 'symbol'
+        ? state.scene.symbols.find((candidate) => candidate.key === target.key)
+        : state.scene.rows.find((candidate) => candidate.key === target.key);
+      if (!item) return;
+      pressed = { item, kind: target.kind, x: event.clientX, y: event.clientY, originX: item.x, originY: item.y, pointerId: event.pointerId, moved: false };
       // Capture on the canvas, which survives draw() replacing its children, so
       // a pointerup outside the page still reaches this drag.
       if (event.pointerId !== undefined && typeof canvas.setPointerCapture === 'function') {
@@ -471,12 +484,15 @@
       const dx = event.clientX - pressed.x;
       const dy = event.clientY - pressed.y;
       if (!pressed.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
-      if (!pressed.moved) select({ kind: 'symbol', key: pressed.symbol.key });
+      if (!pressed.moved) select({ kind: pressed.kind, key: pressed.item.key });
       pressed.moved = true;
-      const symbol = pressed.symbol;
-      symbol.x = Math.max(0, Math.round((pressed.originX + dx) / GRID) * GRID);
-      symbol.y = Math.max(0, Math.round((pressed.originY + dy) / GRID) * GRID);
-      redraw(symbol);
+      const item = pressed.item;
+      const x = snap(pressed.originX + dx);
+      const y = snap(pressed.originY + dy);
+      if (item.x === x && item.y === y) return;
+      item.x = x;
+      item.y = y;
+      redraw(item);
     });
     root.addEventListener('pointerup', () => release(true));
     root.addEventListener('pointercancel', () => release(false));
