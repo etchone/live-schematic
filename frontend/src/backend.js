@@ -140,8 +140,11 @@ function createClient(options = {}) {
     getLayout: (module, parameters = {}, signal) => request(module, '/layout', { parameters, signal }),
     // The document is opaque: it is sent and stored verbatim.
     putLayout: (module, parameters, document, signal) => request(module, '/layout', { parameters, method: 'PUT', body: document, signal }),
-    getSource: (module, signal) => request(module, '/source', { signal }),
-    getInstanceSource: (module, instance, signal) => request(module, `/instances/${segment(instance)}/source`, { signal }),
+    getSource: (module, parameters = {}, signal) => request(module, '/source', { parameters, signal }),
+    getInstanceSource: (module, instance, parameters = {}, signal) => request(module, `/instances/${segment(instance)}/source`, { parameters, signal }),
+    getPortSource: (module, port, parameters = {}, signal) => request(module, `/ports/${segment(port)}/source`, { parameters, signal }),
+    getNetSource: (module, net, parameters = {}, signal) => request(module, `/nets/${segment(net)}/source`, { parameters, signal }),
+    getBlockSource: (module, block, parameters = {}, signal) => request(module, `/blocks/${segment(block)}/source`, { parameters, signal }),
     // Rescans the project files (the v list and its sources) and answers
     // `{ changed }`; a successful answer is the permission to read graphs
     // again. Only a user's explicit refresh asks for this.

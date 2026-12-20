@@ -233,6 +233,7 @@ function createPage({ html, kind = 'dark' }) {
     scene,
     send: (message) => window.dispatch('message', { data: message }),
     click: (node) => window.dispatch('click', { target: node }),
+    dblclick: (node) => window.dispatch('dblclick', { target: node }),
     pointer: (type, node, event = {}) => window.dispatch(type, { target: node, button: 0, ...event }),
     $: (id) => document.getElementById(id),
   };
@@ -274,13 +275,30 @@ class MockClient {
     this.layout = structuredClone(document);
     return { status: 'ok' };
   }
-  async getSource(module) {
-    this.calls.push({ method: 'getSource', module });
+  async getSource(module, parameters = {}, signal) {
+    this.calls.push({ method: 'getSource', module, parameters: { ...parameters }, signal });
+    this.throwIf('getSource', module);
     return { file: 'rtl/top.sv', start_line: 2, end_line: 10 };
   }
-  async getInstanceSource(module, instance) {
-    this.calls.push({ method: 'getInstanceSource', module, instance });
+  async getInstanceSource(module, instance, parameters = {}, signal) {
+    this.calls.push({ method: 'getInstanceSource', module, instance, parameters: { ...parameters }, signal });
+    this.throwIf('getInstanceSource', module);
     return { file: 'rtl/top.sv', start_line: 6, end_line: 6 };
+  }
+  async getPortSource(module, port, parameters = {}, signal) {
+    this.calls.push({ method: 'getPortSource', module, port, parameters: { ...parameters }, signal });
+    this.throwIf('getPortSource', module);
+    return { file: 'rtl/top.sv', start_line: 2, end_line: 2 };
+  }
+  async getNetSource(module, net, parameters = {}, signal) {
+    this.calls.push({ method: 'getNetSource', module, net, parameters: { ...parameters }, signal });
+    this.throwIf('getNetSource', module);
+    return { file: 'rtl/top.sv', start_line: 3, end_line: 3 };
+  }
+  async getBlockSource(module, block, parameters = {}, signal) {
+    this.calls.push({ method: 'getBlockSource', module, block, parameters: { ...parameters }, signal });
+    this.throwIf('getBlockSource', module);
+    return { file: 'rtl/top.sv', start_line: 4, end_line: 4 };
   }
   throwIf(method, module) {
     const failure = this.failures[`${method}:${module}`];

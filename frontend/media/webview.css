@@ -83,7 +83,6 @@ svg .grid-major { fill: none; stroke: var(--vscode-editorIndentGuide-background1
 .symbol.unresolved .body { stroke-dasharray: 4 3; }
 .row .body { fill: var(--shape); stroke: var(--vscode-panel-border, color-mix(in srgb, currentColor 45%, transparent)); stroke-width: 1; }
 .row .label { fill: var(--vscode-editor-foreground); font-size: 11px; }
-.row .tag { fill: var(--vscode-descriptionForeground); font-size: 9.5px; }
 .row:hover .body, .row.selected .body { stroke: var(--vscode-focusBorder); stroke-width: 1.8; }
 .symbol:focus, .row:focus { outline: none; }
 

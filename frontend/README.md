@@ -81,9 +81,11 @@ no network calls.
    and nested file lists before reading the graph, so saved `-I`/`-D` changes
    take effect without restarting the backend. Drags snap to a 10 px grid, and
    the eight-square outline shows the selection.
-5. Select a box and press **Go to source** in the inspector (or run
-   **Live Schematic: Go to Source**) to jump to the RTL definition or to one
-   instance's line.
+5. Double-click a port row, instance, function block or wire, or select it and
+   press **Go to source** in the inspector (or run
+   **Live Schematic: Go to Source**), to jump to its RTL declaration or to one
+   instance's line. A missing source location is reported as a warning and does
+   not open a document.
 
 ## Behaviour worth knowing
 
@@ -108,6 +110,11 @@ no network calls.
 - **Unknown vocabulary is drawn, not dropped.** A direction, role, edge or domain
   the preview does not recognise is still shown as an object and listed in the
   notice bar.
+- **Labels stay compact.** Port rows have no visible `in`/`out` tag; direction
+  comes from left/right placement, the inspector and the accessible label. A
+  block subtitle is only its RTL line; the domain is the colour bar, legend,
+  inspector and tooltip. Each symbol and port row has one tooltip, merging any
+  truncated full name with the full clock-domain label.
 
 ## Layout document
 
@@ -130,8 +137,11 @@ name gets `#1`, `#2`. Entries for objects that no longer exist are left in place
 | `GET /api/modules/<module>[?P=V]` | The module graph, including its `layout` document. |
 | `GET /api/modules/<module>/layout[?P=V]` | The stored document alone, for a save that must start from the latest copy. |
 | `PUT /api/modules/<module>/layout[?P=V]` | Writes the whole document back. |
-| `GET /api/modules/<module>/source` | The module definition range. |
-| `GET /api/modules/<module>/instances/<name>/source` | One instance's range. |
+| `GET /api/modules/<module>/source[?P=V]` | The module definition range of that variant. |
+| `GET /api/modules/<module>/instances/<name>/source[?P=V]` | One instance's range. |
+| `GET /api/modules/<module>/ports/<name>/source[?P=V]` | One port declaration's range. |
+| `GET /api/modules/<module>/nets/<name>/source[?P=V]` | One net declaration's range. |
+| `GET /api/modules/<module>/blocks/<name>/source[?P=V]` | One function block's range. |
 
 The extension reads the base URL from the process it hosts; hierarchical
 instance names are one encoded path segment, so `g[0].u` never changes the

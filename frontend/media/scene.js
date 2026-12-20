@@ -165,6 +165,7 @@ function buildScene(graph, options = {}) {
       dataType: raw.data_type,
       width: widthOf(raw.bit_width),
       bus: typeof raw.bit_width === 'number' && raw.bit_width > 1,
+      source: raw.source ?? null,
       endpoints: (raw.endpoints ?? []).map((endpoint, index) => {
         if (!ENDPOINT_ROLES.includes(endpoint.role)) unknown(`net ${raw.name} endpoint ${index} (${endpoint.instance})`, 'role', endpoint.role);
         return { instance: endpoint.instance, port: endpoint.port || null, role: endpoint.role, driver: endpoint.role === 'driver' };
@@ -177,7 +178,7 @@ function buildScene(graph, options = {}) {
   // Module ports: rows on the left (inputs) and right (outputs) edges.
   const ports = [...(graph.ports ?? [])].sort(byCanonical).map((raw) => {
     if (!PORT_DIRECTIONS.includes(raw.direction)) unknown(`port ${raw.name}`, 'direction', raw.direction);
-    return { name: raw.name, direction: raw.direction, width: widthOf(raw.bit_width), net: raw.name };
+    return { name: raw.name, direction: raw.direction, width: widthOf(raw.bit_width), net: raw.name, source: raw.source ?? null };
   });
 
   // Instances, with the pins their endpoint rows name. A port that appears on
@@ -341,6 +342,7 @@ function buildScene(graph, options = {}) {
       direction: port.direction,
       net: port.net,
       width: port.width,
+      source: port.source,
       domain: source ? source.domain : null,
       domainKey: source ? source.domainKey : null,
       domainLabel: source ? source.domainLabel : null,
@@ -816,7 +818,7 @@ function buildScene(graph, options = {}) {
   // routed after the other nets.
   const wires = [];
   for (const net of nets) {
-    const wire = { net: net.name, width: net.width, dataType: net.dataType, bus: net.bus, feedback: feedbackNets.has(net.name), drivers: [], consumers: [] };
+    const wire = { net: net.name, width: net.width, dataType: net.dataType, bus: net.bus, source: net.source, feedback: feedbackNets.has(net.name), drivers: [], consumers: [] };
     for (const symbol of symbols) {
       for (const pin of [...symbol.inPins, ...symbol.controls, ...symbol.outPins]) {
         if (pin.net !== net.name) continue;

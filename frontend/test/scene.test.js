@@ -377,6 +377,39 @@ test('the scene carries the module identity, its variant and its source', () => 
   assert.ok(built.width > 0 && built.height > 0);
 });
 
+test('port and net sources reach rows and wires, and missing sources are null', () => {
+  const graph = fixture('signals');
+  const portA = { file: 'rtl/signal_flow.sv', start_line: 40, end_line: 40 };
+  const netA = { file: 'rtl/signal_flow.sv', start_line: 41, end_line: 42 };
+  graph.ports.find((port) => port.name === 'a').source = portA;
+  graph.ports.find((port) => port.name === 'b').source = null;
+  delete graph.ports.find((port) => port.name === 'c').source;
+  graph.nets.find((net) => net.name === 'a').source = netA;
+  graph.nets.find((net) => net.name === 'b').source = null;
+  delete graph.nets.find((net) => net.name === 'c').source;
+  const built = scene.buildScene(graph, { targets: [fixture('sink')] });
+  const row = (name) => built.rows.find((candidate) => candidate.name === name);
+  const wire = (name) => built.wires.find((candidate) => candidate.net === name);
+  assert.deepEqual(plain(row('a').source), portA);
+  assert.equal(row('b').source, null);
+  assert.equal(row('c').source, null);
+  assert.ok(Object.prototype.hasOwnProperty.call(row('b'), 'source'), 'an explicit null source is kept');
+  assert.ok(Object.prototype.hasOwnProperty.call(row('c'), 'source'), 'a missing source is still a null field');
+  assert.deepEqual(plain(wire('a').source), netA);
+  assert.equal(wire('b').source, null);
+  assert.equal(wire('c').source, null);
+  assert.ok(Object.prototype.hasOwnProperty.call(wire('b'), 'source'), 'an explicit null net source is kept');
+  assert.ok(Object.prototype.hasOwnProperty.call(wire('c'), 'source'), 'a missing net source is still a null field');
+  // Fixtures captured before port and net sources existed still yield nulls.
+  const old = scene.buildScene(fixture('top'), { targets: [fixture('leaf')] });
+  assert.equal(old.rows.find((candidate) => candidate.name === 'stimulus').source, null);
+  assert.equal(old.wires.find((candidate) => candidate.net === 'stimulus').source, null);
+  // buildLayout only changes geometry, never the source carried by the scene.
+  const layout = scene.buildLayout(graph, { targets: [fixture('sink')] });
+  assert.deepEqual(plain(layout.scene.rows.find((candidate) => candidate.name === 'a').source), portA);
+  assert.deepEqual(plain(layout.scene.wires.find((candidate) => candidate.net === 'a').source), netA);
+});
+
 test('domain labels keep sync and async resets apart', () => {
   const label = (domain) => scene.domainLabel(domain);
   assert.equal(label(null), 'combinational');

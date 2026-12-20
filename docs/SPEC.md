@@ -28,6 +28,8 @@ Live Schematic 读取 SystemVerilog 项目，分析模块、端口、实例、�
 
 模块查询以请求的模块作为 top。启动只扫描普通源码的模块声明，不做 elaboration。首次请求或依赖过期时解析目标闭包并增量发布。模块变体的依赖文件 mtime 变化或文件删除会使其过期。解析配置按原始顺序保存并参与过期判断。
 
+模块图发布端口和线网的源码范围（文件与起止行）；没有可验证定位信息时该字段为 `null`。
+
 参数覆盖只选择已经发布的变体。未知参数名或覆盖无法唯一选择变体返回 `400`。模块或变体不存在返回 `404`。已定位但读取或 elaboration 失败返回 `422`。写库失败返回 `500`。失败时保留上一次成功提交的数据。
 
 ## 4. REST API
@@ -35,8 +37,11 @@ Live Schematic 读取 SystemVerilog 项目，分析模块、端口、实例、�
 | 操作 | 用途 |
 | --- | --- |
 | `GET /api/modules/<name>` | 查询模块图，可用查询参数选择已发布的参数变体。响应包含布局和逻辑块。 |
-| `GET /api/modules/<name>/source` | 查询模块定义的文件和起止行号。 |
-| `GET /api/modules/<name>/instances/<instance>/source` | 查询实例定义的文件和起止行号，支持展开后的层级实例名。 |
+| `GET /api/modules/<name>/source` | 查询模块定义的文件和起止行号，支持参数变体查询。 |
+| `GET /api/modules/<name>/instances/<instance>/source` | 查询实例定义的文件和起止行号，支持展开后的层级实例名和参数变体查询。 |
+| `GET /api/modules/<name>/ports/<port>/source` | 查询端口声明的文件和起止行号，支持参数变体查询。 |
+| `GET /api/modules/<name>/nets/<net>/source` | 查询线网声明的文件和起止行号，支持参数变体查询。 |
+| `GET /api/modules/<name>/blocks/<block>/source` | 查询功能块的文件和起止行号，支持参数变体查询。 |
 | `GET /api/modules/<name>/logic-blocks` | 查询逻辑块和成员归属。 |
 | `POST /api/modules/<name>/logic-blocks` | 新建逻辑块。请求体包含 `name`，可选 `parent`。 |
 | `PATCH /api/modules/<name>/logic-blocks/<block>` | 修改逻辑块名称或父级。`null` 表示顶层。 |
@@ -48,6 +53,8 @@ Live Schematic 读取 SystemVerilog 项目，分析模块、端口、实例、�
 | `POST /api/reload` | 重读根及嵌套 v list；有效配置变化时原子更新声明索引并使分析结果过期，不执行 elaboration、不清理布局。返回 `{"changed": boolean}`。 |
 
 逻辑块只由 REST 定义并由 SQLite 保存。后端不读取或写回 RTL 注释。
+
+源码端点使用与模块图相同的参数变体查询；对象不存在或没有源码范围时返回 `404`。
 
 ## 5. 布局与持久化
 

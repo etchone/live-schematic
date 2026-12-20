@@ -2,9 +2,9 @@
 
 ## 当前状态
 
-后端已支持启动索引、按需解析、嵌套 `-f`/`-v` 文件列表、mtime 过期、rescan 清理、信号分析、参数变体、generate 层级、函数/task 访问、逻辑块 REST、模块变体布局、同步复位、使能、文件列表热重载、宏展开源码映射和重复 RTL 输入诊断。VS Code 扩展支持模块预览、拖动布局保存、刷新恢复、托管后端和源码定位；预览初始渲染使用布线后的实例摆放更新。
+后端已支持启动索引、按需解析、嵌套 `-f`/`-v` 文件列表、mtime 过期、rescan 清理、信号分析、参数变体、generate 层级、函数/task 访问、逻辑块 REST、模块变体布局、同步复位、使能、文件列表热重载、宏展开源码映射、重复 RTL 输入诊断，以及端口/线网的可空源码范围和按参数变体查询的模块/实例/端口/线网/功能块源码端点。VS Code 扩展支持模块预览、拖动布局保存、刷新恢复、托管后端和源码定位；预览支持双击端口、实例、功能块和线网跳转 RTL，并清理了冗余方向标签、功能块副标题 domain 文本和重复 tooltip；预览初始渲染使用布线后的实例摆放更新。
 
-最近记录：后端全量 CTest **21/21**，前端离线回归 **149/149**。人工体验验收和全新工作区的完整构建验收仍需补做。详细需求和架构见 [docs/README.md](<docs/README.md>)，扩展安装和前端测试见 [frontend/README.md](<frontend/README.md>)。
+最近记录：全新构建目录 `backend/build/preview-sources` 配置与构建通过（全新 `_deps`），后端全量 CTest **22/22**；前端离线回归 **167/167**；隔离桌面自动化 `verify-desktop` 与 `verify-routes-local` 均全绿（截图标签 `preview-fix-20261220-214254`、`routes-fix-20261220-214326`）。人工体验验收仍需补做。详细需求和架构见 [docs/README.md](<docs/README.md>)，扩展安装和前端测试见 [frontend/README.md](<frontend/README.md>)。
 
 ## 接手约束
 
@@ -13,6 +13,7 @@
 - 变体依赖文件 mtime、文件列表、`+incdir+`/`-I` 或 `+define+`/`-D` 变化后，在下次请求时重新计算。
 - 解析发布在单个事务内完成；解析或写库失败时保留上一次成功提交的数据。
 - 参数覆盖只选择已发布变体；错误状态码和接口语义以 [docs/BACKEND_ARCHITECTURE.md](<docs/BACKEND_ARCHITECTURE.md>) 为准。
+- 端口和线网的 `source` 可为 `null`；源码端点接受与模块图相同的参数变体查询。无定位时前端显示 warning，不打开文档；无定位不伪造行号。
 - 布局按模块变体保存为完整 JSON 文档，与分析结果解耦；重解析不改写布局，自动坐标不写回文档。
 - 逻辑块由 REST 创建、修改、删除和设置成员，由 SQLite 保存；后端不读取或写回 RTL 注释。前端尚无逻辑块新建、成员编辑或分组展示界面。
 - 布局固定使用统一网格：GRID=8，框左上角 `4+8n`，框宽高为 8 的倍数，引脚/端口中心落在 `8n`；自动层列间距 312、节点最低间距 16，PIN_TOP=44、PIN_ROW=16、ROW_HEIGHT=24。固定坐标是硬约束。
@@ -33,8 +34,8 @@ npm test
 ```bash
 cd frontend
 node test/desktop/setup.cjs
-node test/desktop/verify-desktop.cjs --label desktop-ext-$(date +%Y%m%d-%H%M%S)
-node test/desktop/verify-desktop.cjs --hosted --label desktop-hosted-$(date +%Y%m%d-%H%M%S)
+node test/desktop/verify-desktop.cjs --backend ../backend/build/preview-sources/live-schematic-backend --label desktop-$(date +%Y%m%d-%H%M%S)
+node test/desktop/verify-routes-local.cjs --backend ../backend/build/preview-sources/live-schematic-backend --label routes-$(date +%Y%m%d-%H%M%S)
 ```
 
 ## 自动布局与布线
@@ -57,7 +58,7 @@ node test/desktop/verify-desktop.cjs --hosted --label desktop-hosted-$(date +%Y%
 - Slang 顶层 API 不支持合成未出现的顶层参数组合；额外编译选项、无默认值顶层参数和同步复位有效极性仍待确认。
 - 普通源码 `package` 中类型变化的依赖过期范围待在结构化类型节点一并处理。
 
-## 预览界面待办
+## 下一步候选
 
-- 清理预览中的冗余标签，先盘点重复显示的信息，再确定保留位置和提示方式。
-- 支持双击端口、实例和线网，跳转到对应 RTL 文件及行号；需要补齐端口和线网的源码范围发布，并定义无定位信息时的提示语义。
+- 人工体验验收（真实项目导入、预览与逻辑块界面仍待补做）。
+- 前端导出 PNG 和 SVG（复用当前预览图形与样式）。

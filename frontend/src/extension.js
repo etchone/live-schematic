@@ -198,18 +198,39 @@ function handleMessage(model, message) {
   }
 }
 
-// Opens the RTL of a module, instance or function block at its first line.
+// Names the object a source lookup was for, for a "no source location" warning.
+function sourceTarget(kind, name, module) {
+  if (typeof name === 'string' && (kind === 'instance' || kind === 'port' || kind === 'net' || kind === 'block')) {
+    return `${kind} "${name}" in ${module}`;
+  }
+  return `module "${module}"`;
+}
+
+function noSourceLocation(kind, name, module) {
+  return `The backend has no source location for ${sourceTarget(kind, name, module)}.`;
+}
+
+// Opens the RTL of a module, instance, port, net or function block at its first
+// line.
 async function revealSource(model, message) {
   const request = model.variant;
   if (!request) return;
   const module = typeof message?.module === 'string' ? message.module : request.module;
+  const parameters = request.parameters ?? {};
+  const kind = message?.kind;
+  const name = typeof message?.name === 'string' ? message.name : null;
+  const targetKind = name !== null && (kind === 'instance' || kind === 'port' || kind === 'net' || kind === 'block') ? kind : 'module';
+  const missing = () => vscode.window.showWarningMessage(noSourceLocation(targetKind, name, module));
   try {
     const backend = await client();
     let range;
-    if (message?.kind === 'instance' && typeof message.name === 'string') range = await backend.getInstanceSource(module, message.name);
-    else range = await backend.getSource(module);
+    if (targetKind === 'instance') range = await backend.getInstanceSource(module, name, parameters);
+    else if (targetKind === 'port') range = await backend.getPortSource(module, name, parameters);
+    else if (targetKind === 'net') range = await backend.getNetSource(module, name, parameters);
+    else if (targetKind === 'block') range = await backend.getBlockSource(module, name, parameters);
+    else range = await backend.getSource(module, parameters);
     if (!range || typeof range.file !== 'string') {
-      vscode.window.showWarningMessage(`The backend has no source range for ${module}.`);
+      missing();
       return;
     }
     const uri = vscode.Uri.file(range.file);
@@ -221,6 +242,10 @@ async function revealSource(model, message) {
     const editor = vscode.window.activeTextEditor;
     if (editor && editor.document.uri.toString() === uri.toString()) editor.revealRange(new vscode.Range(start, end), vscode.TextEditorRevealType.InCenter);
   } catch (error) {
+    if (error?.status === 404) {
+      missing();
+      return;
+    }
     vscode.window.showErrorMessage(`Could not open the source: ${error.message}`);
   }
 }
@@ -238,10 +263,17 @@ async function goToSource() {
   if (!name) return;
   const [module, instance] = String(name).trim().split('/');
   if (!module) return;
+  const kind = instance ? 'instance' : 'module';
   try {
     const backend = await client();
-    const range = instance ? await backend.getInstanceSource(module, instance) : await backend.getSource(module);
-    if (!range) return vscode.window.showWarningMessage(`The backend has no source range for ${name.trim()}.`);
+    let range;
+    try {
+      range = instance ? await backend.getInstanceSource(module, instance) : await backend.getSource(module);
+    } catch (error) {
+      if (error?.status !== 404) throw error;
+      return vscode.window.showWarningMessage(noSourceLocation(kind, instance, module));
+    }
+    if (!range || typeof range.file !== 'string') return vscode.window.showWarningMessage(noSourceLocation(kind, instance, module));
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(range.file));
     const position = new vscode.Position(Math.max(0, (range.start_line ?? 1) - 1), 0);
     await vscode.window.showTextDocument(document, { selection: new vscode.Range(position, position) });

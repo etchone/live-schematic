@@ -14,7 +14,7 @@
 //               { type: 'error', title, message, url }
 // Page -> host: { type: 'ready' }
 //               { type: 'refresh' }
-//               { type: 'source', module, kind: 'instance' | 'block', name }
+//               { type: 'source', module, kind: 'instance' | 'block' | 'port' | 'net', name }
 //               { type: 'move', key, x, y }
 //
 // The page never fetches: every backend request, including the layout
@@ -128,14 +128,20 @@
     // the inset and slack around its pin, and the two runs never meet.
     const pinBudget = (symbol) => Math.max(4, Math.floor((symbol.width / 2 - 18) / 5.6));
     const fit = (text, max) => (text.length <= max ? { text, full: null } : { text: `${text.slice(0, max - 1)}…`, full: text });
-    // The subtitle of a box: `line N · <edge> <clock>` for a block, the target
-    // name for an instance. The full domain label, with reset and reset kind,
-    // is the box's tooltip and the inspector's line.
+    // The subtitle of a box: `line N` for a block, the target name for an
+    // instance. The full domain label, with reset and reset kind, is in the
+    // box's tooltip and the inspector's line.
     function subtitleOf(symbol) {
-      const text = symbol.kind === 'block' ? `line ${symbol.line === null ? '?' : symbol.line} · ${symbol.domainSummary}` : symbol.name;
+      const text = symbol.kind === 'block' ? `line ${symbol.line === null ? '?' : symbol.line}` : symbol.name;
       return fit(text, budget(5.2));
     }
     const pinLabel = (name, symbol) => fit(name, pinBudget(symbol));
+    // A symbol or row keeps one tooltip: header details and truncated pin
+    // labels are merged instead of stacked as several <title> elements.
+    const tooltipOf = (parts) => {
+      const unique = [...new Set(parts.filter(Boolean))];
+      return unique.length ? unique.join(' · ') : null;
+    };
 
     function gridPattern() {
       const defs = svgNode('defs', {}, $('diagram'));
@@ -208,18 +214,14 @@
       svgNode('rect', { x: 0, y: 0, width: symbol.width, height: 3, class: 'domain-bar' }, group).style.fill = colour || 'var(--vscode-descriptionForeground)';
       const title = fit(symbol.title, budget(7.2));
       svgNode('text', { x: 10, y: 17, class: 'title', text: title.text }, group);
-      if (title.full) svgNode('title', { text: title.full }, group);
+      const details = title.full ? [title.full] : [];
       // The subtitle is one line that must stay inside the box, and the full
-      // domain label (reset, reset kind, reset edge) goes to the tooltip and the
-      // inspector, where there is room for it.
+      // domain label (reset, reset kind, reset edge) goes to the inspector,
+      // where there is room for it, and to the block's tooltip.
       const subtitle = subtitleOf(symbol);
       svgNode('text', { x: 10, y: 31, class: 'sub', text: subtitle.text }, group);
-      // A block's own domain label is the useful tooltip even when the subtitle
-      // fits; a cut instance name is the only thing a tooltip has to restore.
-      const detail = symbol.kind === 'block'
-        ? (symbol.domainLabel === symbol.domainSummary ? subtitle.full : symbol.domainLabel)
-        : subtitle.full;
-      if (detail) svgNode('title', { text: detail }, group);
+      if (subtitle.full) details.push(subtitle.full);
+      if (symbol.kind === 'block') details.push(symbol.domainLabel);
       if (symbol.kind === 'block' && symbol.enables.length) {
         // The badge takes its own row at the bottom of the box, under the pins,
         // so it never shares a line with the subtitle.
@@ -233,15 +235,17 @@
         svgNode('rect', { x: -3, y: pin.dy - 2.5, width: 6, height: 5, class: `port-dot${pin.role ? ' control' : ''}` }, group);
         const label = pinLabel(pin.name, symbol);
         svgNode('text', { x: 9, y: pin.dy + 4, class: pin.role ? 'pin-control' : 'pin-label', text: label.text }, group);
-        if (label.full) svgNode('title', { text: label.full }, group);
+        if (label.full) details.push(label.full);
       }
       for (const pin of symbol.outPins) {
         svgNode('rect', { x: symbol.width - 3, y: pin.dy - 2.5, width: 6, height: 5, class: 'port-dot' }, group);
         const label = pinLabel(pin.name, symbol);
         svgNode('text', { x: symbol.width - 9, y: pin.dy + 4, class: 'pin-label', 'text-anchor': 'end', text: label.text }, group);
-        if (label.full) svgNode('title', { text: label.full }, group);
+        if (label.full) details.push(label.full);
       }
-            if (symbol.resolved === false) svgNode('text', { x: 10, y: symbol.height - 7, class: 'flag', text: 'pins from this graph only' }, group);
+      const tooltip = tooltipOf(details);
+      if (tooltip) svgNode('title', { text: tooltip }, group);
+      if (symbol.resolved === false) svgNode('text', { x: 10, y: symbol.height - 7, class: 'flag', text: 'pins from this graph only' }, group);
     }
 
     function drawRow(parent, row) {
@@ -261,11 +265,10 @@
       const colour = domainColour(row.domainKey);
       if (colour) group.style.setProperty('--domain', colour);
       svgNode('rect', { x: 0, y: 0, width: 3, height, class: 'domain-bar' }, group).style.fill = colour || 'var(--vscode-descriptionForeground)';
-      const size = fit(row.width === null || row.width === 1 ? row.name : `${row.name}[${row.width}]`, 18);
+      const fullName = row.width !== null && row.width > 1 ? `${row.name}[${row.width}]` : row.name;
+      const size = fit(fullName, 18);
       svgNode('text', { x: 9, y: 17, class: 'label', text: size.text }, group);
-      if (size.full) svgNode('title', { text: size.full }, group);
-      svgNode('text', { x: width - 7, y: 17, class: 'tag', 'text-anchor': 'end', text: row.direction === 'input' ? 'in' : 'out' }, group);
-      if (row.domainLabel) svgNode('title', { text: row.domainLabel }, group);
+      svgNode('title', { text: `${row.direction} port ${fullName}${row.domainLabel ? ` · ${row.domainLabel}` : ''}` }, group);
     }
 
     function drawLegend() {
@@ -317,7 +320,8 @@
         if (symbol.kind === 'block') facts.push(['Clock domain', symbol.domainLabel]);
         if (Object.keys(symbol.parameters).length) facts.push(['Parameters', Object.entries(symbol.parameters).map(([key, value]) => `${key}=${value}`).join(', ')]);
         if (symbol.enables.length) facts.push(['Enables', symbol.enables.join(', ')]);
-        if (symbol.source) facts.push(['Source', `${symbol.source.file}:${symbol.source.start_line}`]);
+        const location = sourceFact(symbol.source);
+        if (location) facts.push(['Source', location]);
         for (const pin of symbol.inPins) pins.push(`in ${pin.name}${pin.net ? ` ← ${pin.net}` : ' (unconnected)'}`);
         for (const control of symbol.controls) pins.push(`${control.role} ${control.name}`);
         for (const pin of symbol.outPins) pins.push(`out ${pin.name}${pin.net ? ` → ${pin.net}` : ''}`);
@@ -329,13 +333,19 @@
         facts.push(['Net', row.net]);
         facts.push(['Width', row.width === null ? 'unknown' : row.width]);
         if (row.domainLabel) facts.push(['Clock domain', row.domainLabel]);
+        const location = sourceFact(row.source);
+        if (location) facts.push(['Source', location]);
+        source = true;
       } else {
-        const wire = state.wiresOf(target.net);
+        const wire = wiresOf(target.net);
         title = `net ${target.net}`;
         facts.push(['Type', wire ? wire.dataType : 'net']);
         facts.push(['Width', wire ? (wire.width === null ? 'unknown' : wire.width) : 'unknown']);
         facts.push(['Drivers', String(wire ? wire.drivers.length : 0)]);
         facts.push(['Consumers', String(wire ? wire.consumers.length : 0)]);
+        const location = sourceFact(wire?.source);
+        if (location) facts.push(['Source', location]);
+        source = true;
       }
       write($('inspect-title'), title);
       fill($('inspect-facts'), facts.map(([key, value]) => {
@@ -351,6 +361,24 @@
 
     function wiresOf(net) {
       return state.scene ? state.scene.wires.find((wire) => wire.net === net) : null;
+    }
+
+    const sourceFact = (source) => (source && typeof source.file === 'string' && source.start_line !== null && source.start_line !== undefined
+      ? `${source.file}:${source.start_line}`
+      : null);
+
+    function sourceMessageOf(target) {
+      if (!target || !state.scene || !state.graph) return null;
+      if (target.kind === 'wire') return { type: 'source', module: state.graph.name, kind: 'net', name: target.net };
+      if (target.kind === 'row') {
+        const row = state.scene.rows.find((candidate) => candidate.key === target.key);
+        return row ? { type: 'source', module: state.graph.name, kind: 'port', name: row.name } : null;
+      }
+      if (target.kind === 'symbol') {
+        const symbol = state.scene.symbols.find((candidate) => candidate.key === target.key);
+        return symbol ? { type: 'source', module: state.graph.name, kind: symbol.kind, name: symbol.name } : null;
+      }
+      return null;
     }
 
     function rebuild() {
@@ -433,6 +461,8 @@
     }
 
     let pressed = null;
+    let suppressDouble = false;
+    let cleanClicks = 0;
     const canvas = $('diagram');
     const redraw = (item) => {
       if (item.pointOf) for (const pin of [...item.inPins, ...item.controls, ...item.outPins]) pin.point = item.pointOf(pin);
@@ -443,10 +473,18 @@
       if (!pressed) return;
       const drag = pressed;
       pressed = null;
-      if (drag.pointerId !== undefined && typeof canvas.releasePointerCapture === 'function') {
+      if (drag.moved && drag.pointerId !== undefined && typeof canvas.releasePointerCapture === 'function') {
         try { canvas.releasePointerCapture(drag.pointerId); } catch (error) { /* no longer captured */ }
       }
-      if (!drag.moved) return;
+      if (!drag.moved) {
+        if (suppressDouble && ++cleanClicks >= 2) {
+          suppressDouble = false;
+          cleanClicks = 0;
+        }
+        return;
+      }
+      suppressDouble = true;
+      cleanClicks = 0;
       if (!save) {
         if (drag.item.x !== drag.originX || drag.item.y !== drag.originY) {
           drag.item.x = drag.originX;
@@ -468,11 +506,6 @@
         : state.scene.rows.find((candidate) => candidate.key === target.key);
       if (!item) return;
       pressed = { item, kind: target.kind, x: event.clientX, y: event.clientY, originX: item.x, originY: item.y, pointerId: event.pointerId, moved: false };
-      // Capture on the canvas, which survives draw() replacing its children, so
-      // a pointerup outside the page still reaches this drag.
-      if (event.pointerId !== undefined && typeof canvas.setPointerCapture === 'function') {
-        try { canvas.setPointerCapture(event.pointerId); } catch (error) { /* the buttons check below still ends the drag */ }
-      }
     });
     root.addEventListener('pointermove', (event) => {
       if (!pressed) return;
@@ -485,8 +518,17 @@
       const dx = event.clientX - pressed.x;
       const dy = event.clientY - pressed.y;
       if (!pressed.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
-      if (!pressed.moved) select({ kind: pressed.kind, key: pressed.item.key });
-      pressed.moved = true;
+      if (!pressed.moved) {
+        select({ kind: pressed.kind, key: pressed.item.key });
+        pressed.moved = true;
+        // Capture only once the pointer has moved far enough to be a drag: a
+        // plain click must keep its original text or shape as the click target.
+        // The canvas survives draw() replacing its children, so a pointerup
+        // outside the page still reaches this drag.
+        if (pressed.pointerId !== undefined && typeof canvas.setPointerCapture === 'function') {
+          try { canvas.setPointerCapture(pressed.pointerId); } catch (error) { /* the buttons check below still ends the drag */ }
+        }
+      }
       const item = pressed.item;
       const x = snap(pressed.originX + dx);
       const y = snap(pressed.originY + dy);
@@ -502,6 +544,13 @@
       const target = targetOf(event.target);
       select(target);
     });
+    root.addEventListener('dblclick', (event) => {
+      if (!state.scene || suppressDouble) return;
+      if (event.button !== undefined && event.button !== null && event.button !== 0) return;
+      if (pressed && pressed.moved) return;
+      const message = sourceMessageOf(targetOf(event.target));
+      if (message) api.postMessage(message);
+    });
     root.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
         select(null);
@@ -515,11 +564,8 @@
       }
     });
     $('inspect-source').addEventListener('click', () => {
-      const selection = state.selection;
-      if (!selection || selection.kind !== 'symbol') return;
-      const symbol = state.scene.symbols.find((candidate) => candidate.key === selection.key);
-      if (!symbol) return;
-      api.postMessage({ type: 'source', module: state.graph.name, kind: symbol.kind, name: symbol.name });
+      const message = sourceMessageOf(state.selection);
+      if (message) api.postMessage(message);
     });
     $('refresh').addEventListener('click', () => api.postMessage({ type: 'refresh' }));
     $('retry').addEventListener('click', () => api.postMessage({ type: 'refresh' }));

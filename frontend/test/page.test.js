@@ -56,6 +56,29 @@ const render = (target, graph, options = {}) => target.send({
   notices: options.notices ?? [],
 });
 
+const sourceMessages = (app) => plain(app.posted.filter((message) => message.type === 'source'));
+
+// The inspector's rendered facts as [key, value] pairs.
+function factsOf(app) {
+  return all(app.$('inspect-facts'))
+    .filter((element) => element.tagName === 'div')
+    .map((pair) => {
+      const children = all(pair);
+      const dt = children.find((element) => element.tagName === 'dt');
+      const dd = children.find((element) => element.tagName === 'dd');
+      return [dt?.textContent ?? null, dd?.textContent ?? null];
+    });
+}
+
+// The real signals graph with source locations on the output port `a` and its
+// net. Signal blocks and u_sink already carry sources in the fixture.
+function sourceGraph() {
+  const graph = fixture('signals');
+  graph.ports.find((port) => port.name === 'a').source = { file: 'rtl/signal_flow.sv', start_line: 40, end_line: 40 };
+  graph.nets.find((net) => net.name === 'a').source = { file: 'rtl/signal_flow.sv', start_line: 41, end_line: 41 };
+  return graph;
+}
+
 // A graph whose base layout has a real route-feedback move: with input port p
 // fixed below its automatic row, buildLayout moves an automatic node's y to
 // straighten p's and q's wires. The page tests use it to prove the preview
@@ -254,7 +277,9 @@ test('long pin labels are cut to half the box and keep their full name as a titl
     const budget = Math.max(4, Math.floor((width / 2 - SLACK) / ADVANCE));
     const labels = all(group).filter((element) => ['pin-label', 'pin-control'].includes(element.getAttribute('class')));
     assert.equal(labels.length, pins.length, `${symbol.key} draws one label per pin`);
-    const titles = all(group).filter((element) => element.tagName === 'title').map((element) => element.textContent);
+    const titleElements = all(group).filter((element) => element.tagName === 'title');
+    assert.ok(titleElements.length <= 1, `${symbol.key} keeps at most one title element`);
+    const tooltip = titleElements[0]?.textContent ?? '';
     const subtitle = all(group).find((element) => element.getAttribute('class') === 'sub');
     assert.ok(subtitle, `${symbol.key} has its subtitle text`);
     const sides = [
@@ -279,7 +304,7 @@ test('long pin labels are cut to half the box and keep their full name as a titl
         assert.ok(text.length <= budget, `${symbol.key}.${pin.name} label fits the half box`);
         if (cut) {
           truncated[side.name] += 1;
-          assert.ok(titles.includes(pin.name), `${symbol.key}.${pin.name} keeps its full name in a title`);
+          assert.ok(tooltip.includes(pin.name), `${symbol.key}.${pin.name} keeps its full name in the tooltip`);
         }
         assert.equal(label.getAttribute('text-anchor'), side.anchor, `${symbol.key}.${pin.name} label anchor`);
         // Pin labels sit below the title/subtitle text, never over it.
@@ -372,7 +397,9 @@ test('dragging a symbol snaps it to the grid and posts one move', () => {
   const body = all(symbol).find((element) => element.getAttribute('class') === 'body');
   const before = app.scene.buildLayout(fixture('top'), { targets: [fixture('leaf')], fixed: {} }).scene.symbols.find((item) => item.key === 'instance:u_named');
   app.pointer('pointerdown', body, { clientX: 100, clientY: 100, pointerId: 1 });
+  assert.deepEqual(captured, [], 'pointerdown alone does not capture the pointer');
   app.pointer('pointermove', body, { clientX: 143, clientY: 137 });
+  assert.deepEqual(captured, [1], 'crossing the drag threshold captures the pointer');
   app.pointer('pointerup', body, { pointerId: 1 });
   const moves = app.posted.filter((message) => message.type === 'move');
   assert.equal(moves.length, 1);
@@ -410,7 +437,9 @@ test('dragging a port row snaps it to 4+8n and posts one move', () => {
   assert.ok(group, `${row.key} is drawn`);
   const body = all(group).find((element) => element.getAttribute('class') === 'body');
   app.pointer('pointerdown', body, { clientX: 100, clientY: 100, pointerId: 2 });
+  assert.deepEqual(captured, [], 'pointerdown alone does not capture the pointer');
   app.pointer('pointermove', body, { clientX: 143, clientY: 137 });
+  assert.deepEqual(captured, [2], 'crossing the drag threshold captures the pointer');
   app.pointer('pointerup', body, { pointerId: 2 });
   const moves = app.posted.filter((message) => message.type === 'move');
   assert.equal(moves.length, 1);
@@ -452,8 +481,9 @@ test('a drag whose pointerup was lost stops moving and never saves', () => {
   diagram.setPointerCapture = (id) => captured.push(id);
   diagram.releasePointerCapture = (id) => released.push(id);
   app.pointer('pointerdown', body, { clientX: 100, clientY: 100, pointerId: 7 });
-  assert.deepEqual(captured, [7]);
+  assert.deepEqual(captured, [], 'pointerdown alone does not capture the pointer');
   app.pointer('pointermove', body, { clientX: 143, clientY: 137, pointerId: 7, buttons: 1 });
+  assert.deepEqual(captured, [7], 'the drag captures the pointer once it starts');
   assert.notEqual(byAttribute(diagram, 'data-key', 'instance:u_named')[0].getAttribute('transform'), original);
   // The pointerup was lost, so the next move arrives with no button held.
   app.pointer('pointermove', body, { clientX: 420, clientY: 420, pointerId: 7, buttons: 0 });
@@ -654,4 +684,418 @@ test('the page draws buildLayout\'s scene and a drag reroutes only the moved ite
       `net ${entry.net} is rerouted from routes(scene) after the drag`,
     );
   }
+});
+
+test('double-clicking a row, instance, block or net posts exactly one source message', () => {
+  const graph = sourceGraph();
+  const blockName = 'always@13853887874010937621';
+  const cases = [
+    { label: 'port row', key: 'port:a', expected: { type: 'source', module: 'signals', kind: 'port', name: 'a' } },
+    { label: 'instance', key: 'instance:u_sink', expected: { type: 'source', module: 'signals', kind: 'instance', name: 'u_sink' } },
+    { label: 'block', key: `block:${blockName}`, expected: { type: 'source', module: 'signals', kind: 'block', name: blockName } },
+  ];
+  for (const testCase of cases) {
+    const { page: app } = page();
+    render(app, graph, { targets: [fixture('sink')] });
+    app.posted.length = 0;
+    const group = byAttribute(app.$('diagram'), 'data-key', testCase.key)[0];
+    assert.ok(group, `${testCase.label} is drawn`);
+    const body = all(group).find((element) => element.getAttribute('class') === 'body');
+    assert.ok(body, `${testCase.label} has a body`);
+    app.dblclick(body);
+    assert.deepEqual(plain(app.posted), [testCase.expected], `${testCase.label} posts only its source message`);
+  }
+  // A net is addressed through its wire, not a symbol box.
+  const { page: app } = page();
+  render(app, graph, { targets: [fixture('sink')] });
+  app.posted.length = 0;
+  const wire = byAttribute(app.$('diagram'), 'data-net', 'a')[0];
+  assert.ok(wire, 'net a is drawn');
+  const line = all(wire).find((element) => element.getAttribute('class') === 'wire-line');
+  assert.ok(line, 'net a has its wire');
+  app.dblclick(line);
+  assert.deepEqual(plain(app.posted), [{ type: 'source', module: 'signals', kind: 'net', name: 'a' }]);
+  // The page asks for a source location even without one: the host decides
+  // whether to open a document or warn.
+  const plainPage = page();
+  render(plainPage.page, fixture('top'), { targets: [fixture('leaf')] });
+  plainPage.page.posted.length = 0;
+  const portRow = byAttribute(plainPage.page.$('diagram'), 'data-key', 'port:stimulus')[0];
+  plainPage.page.dblclick(all(portRow).find((element) => element.getAttribute('class') === 'body'));
+  assert.deepEqual(plain(plainPage.page.posted), [{ type: 'source', module: 'top', kind: 'port', name: 'stimulus' }]);
+});
+
+test('the inspector shows a row or net source and its button sends the object kind', () => {
+  const graph = sourceGraph();
+  const { page: app } = page();
+  render(app, graph, { targets: [fixture('sink')] });
+  const diagram = app.$('diagram');
+  const rowGroup = byAttribute(diagram, 'data-key', 'port:a')[0];
+  app.click(all(rowGroup).find((element) => element.getAttribute('class') === 'body'));
+  assert.equal(app.$('inspector').hidden, false);
+  assert.deepEqual(factsOf(app).find(([key]) => key === 'Source'), ['Source', 'rtl/signal_flow.sv:40']);
+  assert.equal(app.$('inspect-source').hidden, false);
+  app.$('inspect-source').dispatch('click');
+  assert.deepEqual(sourceMessages(app), [{ type: 'source', module: 'signals', kind: 'port', name: 'a' }]);
+
+  app.posted.length = 0;
+  const wireGroup = byAttribute(diagram, 'data-net', 'a')[0];
+  app.click(all(wireGroup).find((element) => element.getAttribute('class') === 'wire-line'));
+  assert.equal(app.$('inspect-title').textContent, 'net a');
+  assert.deepEqual(factsOf(app).find(([key]) => key === 'Source'), ['Source', 'rtl/signal_flow.sv:41']);
+  assert.equal(app.$('inspect-source').hidden, false);
+  app.$('inspect-source').dispatch('click');
+  assert.deepEqual(sourceMessages(app), [{ type: 'source', module: 'signals', kind: 'net', name: 'a' }]);
+});
+
+test('the inspector offers the source jump for every object and never invents a Source fact', () => {
+  const graph = fixture('signals');
+  const blockName = 'always@13853887874010937621';
+  for (const list of [graph.ports, graph.nets, graph.instances, graph.blocks]) {
+    for (const item of list) delete item.source;
+  }
+  graph.ports.find((port) => port.name === 'a').source = null;
+  graph.nets.find((net) => net.name === 'a').source = null;
+  const { page: app } = page();
+  render(app, graph, { targets: [fixture('sink')] });
+  const diagram = app.$('diagram');
+  const selections = [
+    {
+      label: 'port row',
+      key: 'port:a',
+      child: 'body',
+      expected: { type: 'source', module: 'signals', kind: 'port', name: 'a' },
+    },
+    {
+      label: 'net',
+      net: 'a',
+      child: 'wire-line',
+      expected: { type: 'source', module: 'signals', kind: 'net', name: 'a' },
+    },
+    {
+      label: 'instance',
+      key: 'instance:u_sink',
+      child: 'body',
+      expected: { type: 'source', module: 'signals', kind: 'instance', name: 'u_sink' },
+    },
+    {
+      label: 'block',
+      key: `block:${blockName}`,
+      child: 'body',
+      expected: { type: 'source', module: 'signals', kind: 'block', name: blockName },
+    },
+  ];
+  for (const selection of selections) {
+    const group = selection.net
+      ? byAttribute(diagram, 'data-net', selection.net)[0]
+      : byAttribute(diagram, 'data-key', selection.key)[0];
+    assert.ok(group, `${selection.label} is drawn`);
+    const target = all(group).find((element) => element.getAttribute('class') === selection.child);
+    assert.ok(target, `${selection.label} has its click target`);
+    app.posted.length = 0;
+    app.click(target);
+    const facts = factsOf(app);
+    assert.ok(facts.length > 0, `${selection.label} has inspector facts`);
+    assert.equal(facts.some(([key]) => key === 'Source'), false, `${selection.label} has no Source fact without a source`);
+    assert.equal(app.$('inspect-source').hidden, false, `${selection.label} offers the source jump`);
+    app.$('inspect-source').dispatch('click');
+    assert.deepEqual(sourceMessages(app), [selection.expected], `${selection.label} sends its source kind`);
+  }
+});
+
+test('port rows drop the in/out tag and keep one tooltip with direction, name, width and domain', () => {
+  const graph = {
+    name: 'labels', parameters: {}, instances: [],
+    domains: [{ id: 'clk:posedge:rst_n:sync', clock: 'clk', edge: 'posedge', reset: 'rst_n', reset_edge: null, reset_kind: 'sync' }],
+    ports: [
+      { name: 'input_signal_very_long_name', direction: 'input', bit_width: 1, source: null },
+      { name: 'very_long_bus_name', direction: 'output', bit_width: 8, source: null },
+    ],
+    nets: [
+      { name: 'input_signal_very_long_name', data_type: 'logic', bit_width: 1, endpoints: [] },
+      { name: 'very_long_bus_name', data_type: 'logic[7:0]', bit_width: 8, endpoints: [] },
+    ],
+    blocks: [{
+      name: 'b', kind: 'always_ff', domain_id: 'clk:posedge:rst_n:sync', enables: [],
+      accesses: [{ net: 'very_long_bus_name', role: 'write' }],
+      source: { file: 'rtl/labels.sv', start_line: 5, end_line: 5 },
+    }],
+  };
+  const { page: app } = page();
+  render(app, graph);
+  const diagram = app.$('diagram');
+  const built = app.scene.buildScene(graph);
+  const rows = new Map(built.rows.map((row) => [row.key, row]));
+  assert.equal(rows.size, 2);
+  for (const row of built.rows) {
+    const group = byAttribute(diagram, 'data-key', row.key)[0];
+    assert.ok(group, `${row.key} is drawn`);
+    assert.equal(hasClass(group, 'tag').length, 0, `${row.key} has no direction tag element`);
+    const texts = all(group).filter((element) => element.tagName === 'text');
+    assert.equal(
+      texts.some((element) => element.textContent === 'in' || element.textContent === 'out'),
+      false,
+      `${row.key} has no visible in/out text`,
+    );
+    const titles = all(group).filter((element) => element.tagName === 'title');
+    assert.equal(titles.length, 1, `${row.key} has one tooltip`);
+    const tooltip = titles[0].textContent;
+    const fullName = row.width === null || row.width === 1 ? row.name : `${row.name}[${row.width}]`;
+    assert.ok(tooltip.includes(row.direction), `${row.key} tooltip names its direction`);
+    assert.ok(tooltip.includes(fullName), `${row.key} tooltip carries the full name and width`);
+    if (row.domainLabel) {
+      assert.ok(tooltip.includes(row.domainLabel), `${row.key} tooltip carries the full domain label`);
+    } else {
+      assert.doesNotMatch(tooltip, /posedge|negedge|combinational/, `${row.key} tooltip claims no domain it does not have`);
+    }
+  }
+  const output = rows.get('port:very_long_bus_name');
+  assert.ok(output.domainLabel, 'the output row takes its driver block domain');
+  const outputTooltip = all(byAttribute(diagram, 'data-key', 'port:very_long_bus_name')[0])
+    .find((element) => element.tagName === 'title').textContent;
+  assert.ok(outputTooltip.includes('output'));
+  assert.ok(outputTooltip.includes('very_long_bus_name[8]'));
+  assert.ok(outputTooltip.includes('sync reset rst_n'));
+});
+
+test('block subtitles show only line N and block tooltips always carry the full domain label', () => {
+  const signals = fixture('signals');
+  const targets = [fixture('sink')];
+  const { page: app } = page();
+  render(app, signals, { targets });
+  const diagram = app.$('diagram');
+  const blocks = app.scene.buildScene(signals, { targets }).symbols.filter((symbol) => symbol.kind === 'block');
+  assert.ok(blocks.length > 0, 'the fixture has blocks');
+  for (const symbol of blocks) {
+    const group = byAttribute(diagram, 'data-key', symbol.key)[0];
+    assert.ok(group, `${symbol.key} is drawn`);
+    const subtitle = all(group).find((element) => element.getAttribute('class') === 'sub');
+    assert.ok(subtitle, `${symbol.key} has a subtitle`);
+    assert.equal(subtitle.textContent, `line ${symbol.line === null ? '?' : symbol.line}`, `${symbol.key} subtitle is only its line`);
+    assert.doesNotMatch(subtitle.textContent, /posedge|negedge|combinational/, `${symbol.key} subtitle has no domain text`);
+    const titles = all(group).filter((element) => element.tagName === 'title');
+    assert.equal(titles.length, 1, `${symbol.key} has one tooltip`);
+    assert.ok(titles[0].textContent.includes(symbol.domainLabel), `${symbol.key} tooltip carries the full domain label`);
+  }
+  // A block with no source location prints `line ?`, not a number or domain.
+  const noLine = {
+    name: 'noline', parameters: {}, ports: [], instances: [], domains: [],
+    nets: [{ name: 'n', data_type: 'logic', bit_width: 1, endpoints: [] }],
+    blocks: [{
+      name: 'b', kind: 'assign', domain_id: null, enables: [],
+      accesses: [{ net: 'n', role: 'read' }], source: null,
+    }],
+  };
+  const { page: blank } = page();
+  render(blank, noLine);
+  const group = byAttribute(blank.$('diagram'), 'data-key', 'block:b')[0];
+  assert.ok(group, 'the unsourced block is drawn');
+  const subtitle = all(group).find((element) => element.getAttribute('class') === 'sub');
+  assert.equal(subtitle.textContent, 'line ?');
+  const titles = all(group).filter((element) => element.tagName === 'title');
+  assert.equal(titles.length, 1);
+  assert.ok(titles[0].textContent.includes('combinational'), 'a combinational block tooltip still names its domain');
+});
+
+test('each symbol has at most one tooltip and instance tooltips keep truncated full text', () => {
+  const fixtures = [
+    { name: 'top', targets: [fixture('leaf')] },
+    { name: 'signals', targets: [fixture('sink')] },
+    { name: 'fpnew_top', targets: [] },
+  ];
+  for (const { name, targets } of fixtures) {
+    const graph = fixture(name);
+    const { page: app } = page();
+    render(app, graph, { targets });
+    const diagram = app.$('diagram');
+    const built = app.scene.buildScene(graph, { targets });
+    let truncatedInstances = 0;
+    for (const symbol of built.symbols) {
+      const group = byAttribute(diagram, 'data-key', symbol.key)[0];
+      assert.ok(group, `${name}: ${symbol.key} is drawn`);
+      const titleElements = all(group).filter((element) => element.tagName === 'title');
+      assert.ok(titleElements.length <= 1, `${name}: ${symbol.key} has at most one title (${titleElements.length})`);
+      const tooltip = titleElements[0]?.textContent ?? '';
+      const titleText = all(group).find((element) => element.getAttribute('class') === 'title')?.textContent ?? '';
+      const subtitle = all(group).find((element) => element.getAttribute('class') === 'sub')?.textContent ?? '';
+      if (titleText.endsWith('…')) {
+        assert.ok(tooltip.includes(symbol.title), `${name}: ${symbol.key} tooltip restores the full title`);
+      }
+      if (subtitle.endsWith('…')) {
+        const fullSubtitle = symbol.kind === 'block' ? `line ${symbol.line === null ? '?' : symbol.line}` : symbol.name;
+        assert.ok(tooltip.includes(fullSubtitle), `${name}: ${symbol.key} tooltip restores the full subtitle`);
+        if (symbol.kind === 'instance') truncatedInstances += 1;
+      }
+    }
+    if (name === 'fpnew_top') assert.ok(truncatedInstances > 0, 'fpnew_top has an instance name longer than the subtitle budget');
+  }
+});
+
+test('net tooltips keep their existing text', () => {
+  const graph = sourceGraph();
+  const targets = [fixture('sink')];
+  const { page: app } = page();
+  render(app, graph, { targets });
+  const layout = app.scene.buildLayout(graph, { targets, fixed: {} });
+  assert.ok(layout.routes.length > 0);
+  for (const entry of layout.routes) {
+    const group = byAttribute(app.$('diagram'), 'data-net', entry.net)[0];
+    assert.ok(group, `net ${entry.net} is drawn`);
+    const titles = all(group).filter((element) => element.tagName === 'title');
+    assert.equal(titles.length, 1, `net ${entry.net} has one tooltip`);
+    assert.equal(
+      titles[0].textContent,
+      `${entry.net} · ${entry.dataType || 'net'} · width ${entry.width === null ? '?' : entry.width} · ${entry.direction}${entry.bus ? ' · bus' : ''}`,
+      `net ${entry.net} tooltip is unchanged`,
+    );
+  }
+});
+
+test('dragging, selecting and other interactions do not post a source message', () => {
+  const { page: app } = page();
+  render(app, fixture('top'), { targets: [fixture('leaf')] });
+  const diagram = app.$('diagram');
+  const symbol = byAttribute(diagram, 'data-key', 'instance:u_named')[0];
+  const body = all(symbol).find((element) => element.getAttribute('class') === 'body');
+  app.posted.length = 0;
+  app.click(body);
+  assert.equal(app.$('inspector').hidden, false);
+  assert.equal(sourceMessages(app).length, 0, 'a single click only selects');
+  app.pointer('pointerdown', body, { clientX: 100, clientY: 100, pointerId: 1 });
+  app.pointer('pointermove', body, { clientX: 143, clientY: 137 });
+  app.pointer('pointerup', body, { pointerId: 1 });
+  assert.equal(app.posted.filter((message) => message.type === 'move').length, 1);
+  assert.equal(sourceMessages(app).length, 0, 'a drag only moves');
+  const freshBody = all(byAttribute(diagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  // A double-click arriving straight after a drag is ignored.
+  app.dblclick(freshBody);
+  assert.equal(sourceMessages(app).length, 0, 'a double-click after a drag posts no source');
+  const wire = byAttribute(diagram, 'data-net', 'relay_wire')[0];
+  app.click(all(wire).find((element) => element.getAttribute('class') === 'wire-line'));
+  assert.equal(sourceMessages(app).length, 0, 'clicking a wire only selects');
+  app.dblclick(app.$('diagram'));
+  app.dblclick(app.$('title'));
+  assert.equal(sourceMessages(app).length, 0, 'double-clicking outside a selectable object posts nothing');
+  const currentBody = all(byAttribute(diagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  app.window.dispatch('keydown', { key: 'Enter', target: currentBody });
+  assert.equal(sourceMessages(app).length, 0, 'keyboard selection posts no source');
+  // Two clean clicks clear the post-drag suppression, so a later double-click
+  // reaches the source lookup again.
+  const quiet = page();
+  render(quiet.page, fixture('top'), { targets: [fixture('leaf')] });
+  const quietDiagram = quiet.page.$('diagram');
+  let quietBody = all(byAttribute(quietDiagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  quiet.page.pointer('pointerdown', quietBody, { clientX: 100, clientY: 100, pointerId: 2 });
+  quiet.page.pointer('pointermove', quietBody, { clientX: 143, clientY: 137 });
+  quiet.page.pointer('pointerup', quietBody, { pointerId: 2 });
+  quietBody = all(byAttribute(quietDiagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  quiet.page.dblclick(quietBody);
+  assert.equal(sourceMessages(quiet.page).length, 0, 'the double-click right after a drag is suppressed');
+  for (let click = 0; click < 2; click += 1) {
+    quietBody = all(byAttribute(quietDiagram, 'data-key', 'instance:u_named')[0])
+      .find((element) => element.getAttribute('class') === 'body');
+    quiet.page.pointer('pointerdown', quietBody, { clientX: 100, clientY: 100, pointerId: 3 + click });
+    quiet.page.pointer('pointerup', quietBody, { pointerId: 3 + click });
+  }
+  quietBody = all(byAttribute(quietDiagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  quiet.page.posted.length = 0;
+  quiet.page.dblclick(quietBody);
+  assert.deepEqual(sourceMessages(quiet.page), [{ type: 'source', module: 'top', kind: 'instance', name: 'u_named' }]);
+});
+
+test('a click without movement never captures the pointer', () => {
+  const { page: app } = page();
+  render(app, fixture('top'), { targets: [fixture('leaf')] });
+  const diagram = app.$('diagram');
+  const captured = [];
+  const released = [];
+  diagram.setPointerCapture = (id) => captured.push(id);
+  diagram.releasePointerCapture = (id) => released.push(id);
+  const symbol = byAttribute(diagram, 'data-key', 'instance:u_named')[0];
+  const body = all(symbol).find((element) => element.getAttribute('class') === 'body');
+  app.pointer('pointerdown', body, { clientX: 100, clientY: 100, pointerId: 9 });
+  app.pointer('pointerup', body, { pointerId: 9 });
+  assert.deepEqual(captured, [], 'pointerdown plus pointerup without movement captures nothing');
+  assert.deepEqual(released, [], 'nothing was captured, so nothing is released');
+
+  // A move shorter than the drag threshold is still a click, not a drag.
+  const tiny = page();
+  render(tiny.page, fixture('top'), { targets: [fixture('leaf')] });
+  const tinyDiagram = tiny.page.$('diagram');
+  const tinyCaptured = [];
+  tinyDiagram.setPointerCapture = (id) => tinyCaptured.push(id);
+  const tinyBody = all(byAttribute(tinyDiagram, 'data-key', 'instance:u_named')[0])
+    .find((element) => element.getAttribute('class') === 'body');
+  tiny.page.pointer('pointerdown', tinyBody, { clientX: 100, clientY: 100, pointerId: 10 });
+  tiny.page.pointer('pointermove', tinyBody, { clientX: 101, clientY: 101, pointerId: 10, buttons: 1 });
+  tiny.page.pointer('pointerup', tinyBody, { pointerId: 10 });
+  assert.deepEqual(tinyCaptured, [], 'a move below the drag threshold captures nothing');
+});
+
+test('clicking or double-clicking text inside a symbol targets the symbol and not the canvas', () => {
+  const graph = sourceGraph();
+  const blockName = 'always@13853887874010937621';
+  const { page: app } = page();
+  render(app, graph, { targets: [fixture('sink')] });
+  const diagram = app.$('diagram');
+  const captured = [];
+  const released = [];
+  diagram.setPointerCapture = (id) => captured.push(id);
+  diagram.releasePointerCapture = (id) => released.push(id);
+
+  // An instance's title text is a child of the symbol group, as in the DOM.
+  let instance = byAttribute(diagram, 'data-key', 'instance:u_sink')[0];
+  let titleText = all(instance).find((element) => element.getAttribute('class') === 'title');
+  assert.ok(titleText, 'the instance has a title text child');
+  app.posted.length = 0;
+  app.pointer('pointerdown', titleText, { clientX: 50, clientY: 20, pointerId: 11 });
+  app.pointer('pointerup', titleText, { pointerId: 11 });
+  app.click(titleText);
+  assert.deepEqual(captured, [], 'the pointerdown on the title text captures nothing');
+  assert.equal(app.$('inspector').hidden, false, 'the inspector opens for the clicked symbol');
+  assert.equal(app.$('inspect-title').textContent, 'u_sink');
+  assert.equal(app.$('inspect-source').hidden, false);
+  assert.equal(sourceMessages(app).length, 0, 'a click alone sends no source message');
+  instance = byAttribute(diagram, 'data-key', 'instance:u_sink')[0];
+  titleText = all(instance).find((element) => element.getAttribute('class') === 'title');
+  app.posted.length = 0;
+  app.dblclick(titleText);
+  assert.deepEqual(sourceMessages(app), [{ type: 'source', module: 'signals', kind: 'instance', name: 'u_sink' }]);
+
+  // A block's body rect behaves the same way.
+  let block = byAttribute(diagram, 'data-key', `block:${blockName}`)[0];
+  let body = all(block).find((element) => element.getAttribute('class') === 'body');
+  assert.ok(body, 'the block has a body rect');
+  app.posted.length = 0;
+  app.pointer('pointerdown', body, { clientX: 30, clientY: 30, pointerId: 12 });
+  app.pointer('pointerup', body, { pointerId: 12 });
+  app.click(body);
+  assert.deepEqual(captured, [], 'the pointerdown on the block body captures nothing');
+  assert.equal(app.$('inspect-title').textContent, blockName);
+  assert.equal(app.$('inspect-source').hidden, false);
+  block = byAttribute(diagram, 'data-key', `block:${blockName}`)[0];
+  body = all(block).find((element) => element.getAttribute('class') === 'body');
+  app.posted.length = 0;
+  app.dblclick(body);
+  assert.deepEqual(sourceMessages(app), [{ type: 'source', module: 'signals', kind: 'block', name: blockName }]);
+
+  // A port row's visible label text likewise selects the row and opens its source.
+  let row = byAttribute(diagram, 'data-key', 'port:a')[0];
+  let label = all(row).find((element) => element.getAttribute('class') === 'label');
+  assert.ok(label, 'the port row has a label text child');
+  app.posted.length = 0;
+  app.click(label);
+  assert.equal(app.$('inspect-title').textContent, 'output port a');
+  assert.deepEqual(captured, [], 'the pointerdown on the label captures nothing');
+  row = byAttribute(diagram, 'data-key', 'port:a')[0];
+  label = all(row).find((element) => element.getAttribute('class') === 'label');
+  app.posted.length = 0;
+  app.dblclick(label);
+  assert.deepEqual(sourceMessages(app), [{ type: 'source', module: 'signals', kind: 'port', name: 'a' }]);
+  assert.deepEqual(released, [], 'no click or double-click captured the pointer');
 });

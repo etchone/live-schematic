@@ -59,6 +59,8 @@ include 目录、宏定义以及普通源码和 `-v` 文件列表按解析后的
 
 模块查询支持已发布的参数变体。分析发布默认参数 body 以及闭包中实际出现的不同参数组合，按参数映射去重并标记默认变体。查询参数必须匹配已发布变体，未知参数名返回 `400`，覆盖不唯一返回 `400`，无命中返回 `404`。Slang 顶层 API 不支持合成未出现的顶层参数组合。
 
+模块图的每个端口和线网带 `source` 源码范围（无定位为 `null`）。端口指向实际端口声明行；线网指向线网或变量声明行，隐式线网指向使用位置；宏展开生成的位置映射到真实 RTL 文件调用点。`GET /api/modules/<name>/source`、`/instances/<instance>/source`、`/ports/<port>/source`、`/nets/<net>/source`、`/blocks/<block>/source` 接受与模块图相同的参数变体查询，返回与图中 `source` 一致的 `{file, start_line, end_line}`；对象或范围不存在返回 `404`。
+
 模块自身的 generate `for`、`if`、`case`、嵌套 generate 和实例数组会展开为相对层级名，例如 `g[0].u`、`outer[0].inner[1].nested` 和 `arr[0]`。局部线网、实例、`always`、`assign` 和时钟域随所属模块变体发布。子模块内部作为独立模块图查询。
 
 功能块的读写访问包含被调用 function/task 的传递闭包。形参、局部变量和 function/task 声明不发布为模块线网、功能块或实例。
@@ -67,10 +69,11 @@ include 目录、宏定义以及普通源码和 `-v` 文件列表按解析后的
 
 ## 5. 持久化约定
 
-当前 schema 使用 `user_version=10`。版本不匹配时拒绝启动并提示删除数据库重建，不提供历史迁移。
+当前 schema 使用 `user_version=11`。版本不匹配时拒绝启动并提示删除数据库重建，不提供历史迁移。
 
 - `modules` 以模块名和参数映射区分变体，`is_default` 标记默认视图。
 - `instances.target_parameters` 保存目标模块的参数映射。
+- `nets` 和 `module_ports` 的 `file_id`、`start_line`、`end_line` 可空；三列同时为空或同时非空，保存端口和线网的可选源码范围。
 - `module_declarations` 保存普通源码索引和已触达 `-v` 文件索引，随 `source_files` 级联删除。
 - `module_inputs` 是变体快路径和过期判断的唯一依据。
 - `logic_blocks` 和 `logic_block_members` 只由 REST 写入。重解析按模块变体和名称重绑成员，失效成员被移除。
@@ -91,6 +94,7 @@ include 目录、宏定义以及普通源码和 `-v` 文件列表按解析后的
 - `test_function_access.py` 覆盖 function/task 访问闭包。
 - `test_logic_blocks.py` 覆盖逻辑块及成员归属。
 - `test_module_layouts.py` 覆盖布局文档生命周期和不透明性。
+- `test_source_ranges.py` 覆盖端口/线网源码范围语义、五个源码端点、变体选择、路径编码和失败不修改数据库。
 
 完整复现命令和当前验收数字见根目录的 [handoff.md](<../handoff.md>)。
 

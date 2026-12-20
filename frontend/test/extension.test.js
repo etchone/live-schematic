@@ -48,13 +48,24 @@ function createSpawn(ports = [FIRST_PORT]) {
 }
 
 // A backend that answers from the fixtures, keyed by module name. Every call is
-// recorded, so a test can say exactly what the host asked for.
+// recorded, so a test can say exactly what the host asked for. The five source
+// endpoints answer a default range per kind; a test can override any one of
+// them (including with null, an HTTP failure or a thrown error) through
+// server.sourceAnswers, keyed by `${kind}:${module}:${name ?? ''}`.
 function backend(graphs) {
   const calls = [];
   const server = {
     calls,
     // The project rescan's answer; a test can make it fail or report no change.
     reloadAnswer: { status: 200, body: { changed: true } },
+    sourceAnswers: {},
+  };
+  const defaultRange = (kind, module) => {
+    const source = graphs[module]?.source;
+    const file = source?.file ?? 'rtl/top.sv';
+    if (kind === 'module') return source ?? { file, start_line: 1, end_line: 1 };
+    const line = { instance: 6, port: 4, net: 5, block: 8 }[kind] ?? 1;
+    return { file, start_line: line, end_line: line };
   };
   server.fetch = async (url, options = {}) => {
     calls.push({ url, method: options.method ?? 'GET', headers: options.headers ?? {}, body: options.body });
@@ -64,17 +75,27 @@ function backend(graphs) {
       if (answer instanceof Error) throw answer;
       return { ok: answer.status >= 200 && answer.status < 300, status: answer.status, text: async () => JSON.stringify(answer.body) };
     }
-    const layout = path.endsWith('/layout');
-    const name = decodeURIComponent(/\/api\/modules\/([^/?]+)/.exec(path)?.[1] ?? '');
-    // Source ranges, as the backend answers them: the definition and one
-    // instance, both in the module's file.
     if (path.endsWith('/source')) {
-      const instance = /\/instances\/([^/]+)\/source$/.exec(path);
-      const range = instance
-        ? { file: 'rtl/top.sv', start_line: 6, end_line: 6 }
-        : { file: graphs[name]?.source?.file ?? 'rtl/top.sv', start_line: graphs[name]?.source?.start_line ?? 1, end_line: graphs[name]?.source?.end_line ?? 1 };
+      const match = /^\/api\/modules\/([^/]+)(?:\/(instances|ports|nets|blocks)\/([^/]+))?\/source$/.exec(path);
+      if (!match) return { ok: false, status: 404, text: async () => JSON.stringify({ error: 'not found' }) };
+      const module = decodeURIComponent(match[1]);
+      const kind = { instances: 'instance', ports: 'port', nets: 'net', blocks: 'block' }[match[2]] ?? 'module';
+      const name = match[3] === undefined ? null : decodeURIComponent(match[3]);
+      const key = `${kind}:${module}:${name ?? ''}`;
+      const override = Object.prototype.hasOwnProperty.call(server.sourceAnswers, key) ? server.sourceAnswers[key] : undefined;
+      if (override instanceof Error) throw override;
+      if (override && typeof override.status === 'number') {
+        return {
+          ok: override.status >= 200 && override.status < 300,
+          status: override.status,
+          text: async () => JSON.stringify(override.body),
+        };
+      }
+      const range = override !== undefined ? override : defaultRange(kind, module);
       return { ok: true, status: 200, text: async () => JSON.stringify(range) };
     }
+    const layout = path.endsWith('/layout');
+    const name = decodeURIComponent(/\/api\/modules\/([^/?]+)/.exec(path)?.[1] ?? '');
     const body = layout
       ? options.method === 'PUT' ? { status: 'ok' } : null
       : graphs[name];
@@ -374,10 +395,14 @@ test('two parameter variants get two panels', async () => {
 });
 
 test('Go to Source opens the module definition at its first line', async () => {
-  const { fake, restore } = extensionOf({ inputValues: ['top', 'top'] });
+  const { fake, server, restore } = extensionOf({ inputValues: ['top', 'top'] });
   try {
     await fake.run('liveSchematic.openPreview');
     await fake.run('liveSchematic.goToSource');
+    const sourceCalls = server.calls.filter((call) => new URL(call.url).pathname.endsWith('/source'));
+    assert.equal(sourceCalls.length, 1, 'the command reads the module source once');
+    assert.equal(new URL(sourceCalls[0].url).pathname, '/api/modules/top/source');
+    assert.equal(new URL(sourceCalls[0].url).search, '', 'a command lookup has no variant query');
     const document = fake.opened.find((entry) => entry.kind === 'document');
     assert.ok(document, `a source document was opened: ${JSON.stringify(fake.errors)}`);
     assert.match(document.uri, /rtl\/top\.sv$/);
@@ -388,15 +413,132 @@ test('Go to Source opens the module definition at its first line', async () => {
 });
 
 test('Go to Source from the inspector opens the instance line', async () => {
-  const { fake, restore } = extensionOf();
+  const { fake, server, restore } = extensionOf();
   try {
     await fake.run('liveSchematic.openPreview');
     panelOf(fake).receive({ type: 'source', module: 'top', kind: 'instance', name: 'u_named' });
-    await new Promise((resolve) => setImmediate(resolve));
+    await waitFor(() => fake.opened.some((entry) => entry.kind === 'document'), 'the instance source document was not opened');
+    const sourceCall = server.calls.find((call) => new URL(call.url).pathname.endsWith('/source'));
+    assert.ok(sourceCall, 'the source endpoint was requested');
+    assert.equal(new URL(sourceCall.url).pathname, '/api/modules/top/instances/u_named/source');
+    assert.equal(new URL(sourceCall.url).search, '');
     const document = fake.opened.find((entry) => entry.kind === 'document');
     assert.ok(document, `the instance source was opened: ${JSON.stringify(fake.errors)}`);
     assert.match(document.uri, /rtl\/top\.sv$/);
     assert.equal(document.selection.start.line, 5, 'the instance starts on line 6');
+  } finally {
+    restore();
+  }
+});
+
+test('source messages call the kind endpoint with the preview variant parameters and open the range', async () => {
+  const { fake, server, restore } = extensionOf();
+  try {
+    await fake.run('liveSchematic.openPreview', { module: 'top', parameters: { W: '4' } });
+    const panel = panelOf(fake);
+    const cases = [
+      {
+        kind: 'port', name: 'p[0]',
+        path: '/api/modules/top/ports/p%5B0%5D/source',
+        range: { file: 'rtl/port.sv', start_line: 21, end_line: 21 },
+      },
+      {
+        kind: 'net', name: 'n[1]',
+        path: '/api/modules/top/nets/n%5B1%5D/source',
+        range: { file: 'rtl/net.sv', start_line: 31, end_line: 32 },
+      },
+      {
+        kind: 'block', name: 'always@42',
+        path: '/api/modules/top/blocks/always%4042/source',
+        range: { file: 'rtl/block.sv', start_line: 41, end_line: 41 },
+      },
+      {
+        kind: 'instance', name: 'g[0].u',
+        path: '/api/modules/top/instances/g%5B0%5D.u/source',
+        range: { file: 'rtl/instance.sv', start_line: 11, end_line: 12 },
+      },
+    ];
+    for (const source of cases) server.sourceAnswers[`${source.kind}:top:${source.name}`] = source.range;
+    for (const source of cases) {
+      fake.opened.length = 0;
+      fake.warnings.length = 0;
+      fake.errors.length = 0;
+      const before = server.calls.length;
+      panel.receive({ type: 'source', module: 'top', kind: source.kind, name: source.name });
+      await waitFor(() => fake.opened.some((entry) => entry.kind === 'document'), `the ${source.kind} source document was not opened: ${JSON.stringify(fake.errors)}`);
+      const documents = fake.opened.filter((entry) => entry.kind === 'document');
+      assert.equal(documents.length, 1, `${source.kind} opens one document`);
+      assert.ok(documents[0].uri.endsWith(source.range.file), `${source.kind} opens ${source.range.file}`);
+      assert.equal(documents[0].selection.start.line, source.range.start_line - 1, `${source.kind} starts on its line`);
+      const sourceCalls = server.calls.slice(before).filter((call) => new URL(call.url).pathname.endsWith('/source'));
+      assert.equal(sourceCalls.length, 1, `${source.kind} sends one source request`);
+      assert.equal(sourceCalls[0].url, `http://127.0.0.1:${FIRST_PORT}${source.path}?W=4`, `${source.kind} uses its endpoint with the variant query`);
+      assert.equal(sourceCalls[0].method, 'GET');
+      assert.equal(fake.warnings.length, 0, `${source.kind} needs no warning`);
+      assert.equal(fake.errors.length, 0, `${source.kind} needs no error`);
+    }
+  } finally {
+    restore();
+  }
+});
+
+test('a missing source (null or 404) warns with kind, name and module and opens no document', async () => {
+  const { fake, server, restore } = extensionOf();
+  try {
+    await fake.run('liveSchematic.openPreview');
+    const panel = panelOf(fake);
+    const cases = [
+      { kind: 'port', name: 'a', path: '/api/modules/top/ports/a/source', answer: null },
+      { kind: 'instance', name: 'u_missing', path: '/api/modules/top/instances/u_missing/source', answer: { status: 404, body: { error: 'instance not found: u_missing' } } },
+      { kind: 'net', name: 'n_missing', path: '/api/modules/top/nets/n_missing/source', answer: null },
+      { kind: 'block', name: 'b_missing', path: '/api/modules/top/blocks/b_missing/source', answer: { status: 404, body: { error: 'block not found: b_missing' } } },
+    ];
+    for (const source of cases) server.sourceAnswers[`${source.kind}:top:${source.name}`] = source.answer;
+    for (const source of cases) {
+      fake.opened.length = 0;
+      fake.warnings.length = 0;
+      fake.errors.length = 0;
+      const before = server.calls.length;
+      panel.receive({ type: 'source', module: 'top', kind: source.kind, name: source.name });
+      await waitFor(() => fake.warnings.length === 1 || fake.errors.length === 1, `no warning for missing ${source.kind}`);
+      const sourceCalls = server.calls.slice(before).filter((call) => new URL(call.url).pathname.endsWith('/source'));
+      assert.equal(sourceCalls.length, 1, `${source.kind} asks its own endpoint`);
+      assert.equal(new URL(sourceCalls[0].url).pathname, source.path);
+      assert.equal(new URL(sourceCalls[0].url).search, '', 'no variant parameters means no query string');
+      assert.equal(fake.opened.filter((entry) => entry.kind === 'document').length, 0, `${source.kind} opens no document`);
+      assert.equal(fake.errors.length, 0, `${source.kind} is a warning, not an error`);
+      assert.equal(fake.warnings.length, 1);
+      assert.equal(fake.warnings[0], `The backend has no source location for ${source.kind} "${source.name}" in top.`);
+    }
+  } finally {
+    restore();
+  }
+});
+
+test('other source failures show an error and open no document', async () => {
+  const { fake, server, restore } = extensionOf();
+  try {
+    await fake.run('liveSchematic.openPreview');
+    const panel = panelOf(fake);
+    server.sourceAnswers['port:top:broken'] = { status: 500, body: { error: 'database is locked' } };
+    server.sourceAnswers['net:top:lost'] = Object.assign(new Error('socket closed'), { name: 'TypeError' });
+    const cases = [
+      { kind: 'port', name: 'broken', match: /database is locked/, includes: /HTTP 500/ },
+      { kind: 'net', name: 'lost', match: /socket closed/ },
+    ];
+    for (const source of cases) {
+      fake.opened.length = 0;
+      fake.warnings.length = 0;
+      fake.errors.length = 0;
+      panel.receive({ type: 'source', module: 'top', kind: source.kind, name: source.name });
+      await waitFor(() => fake.warnings.length === 1 || fake.errors.length === 1, `no failure for ${source.kind}`);
+      assert.equal(fake.opened.filter((entry) => entry.kind === 'document').length, 0, `${source.kind} opens no document`);
+      assert.equal(fake.warnings.length, 0, `${source.kind} failure is not a warning`);
+      assert.equal(fake.errors.length, 1);
+      assert.match(fake.errors[0], /^Could not open the source: /);
+      assert.match(fake.errors[0], source.match);
+      if (source.includes) assert.match(fake.errors[0], source.includes);
+    }
   } finally {
     restore();
   }

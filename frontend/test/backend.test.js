@@ -51,6 +51,46 @@ test('URLs: a hierarchical instance name is one encoded segment', async () => {
   assert.equal(calls[1].url, 'http://127.0.0.1:8080/api/modules/arrtop/instances/outer%5B1%5D.inner%5B0%5D.nested/source');
 });
 
+test('URLs: source endpoints encode kind names and carry variant parameters', async () => {
+  const range = { file: 'rtl/leaf.sv', start_line: 3, end_line: 4 };
+  const { backend, calls } = client({ default: { status: 200, body: range } });
+  const cases = [
+    ['getSource', ['mod[0]', { W: '4', N: 'a b&c=d' }], '/api/modules/mod%5B0%5D/source?W=4&N=a+b%26c%3Dd'],
+    ['getInstanceSource', ['arrtop', 'g[0].u', { W: '4' }], '/api/modules/arrtop/instances/g%5B0%5D.u/source?W=4'],
+    ['getPortSource', ['arrtop', 'p[0]', { W: '4' }], '/api/modules/arrtop/ports/p%5B0%5D/source?W=4'],
+    ['getNetSource', ['arrtop', 'n[1].bus', { W: '4', N: 'x y' }], '/api/modules/arrtop/nets/n%5B1%5D.bus/source?W=4&N=x+y'],
+    ['getBlockSource', ['arrtop', 'always@42', { W: '4' }], '/api/modules/arrtop/blocks/always%4042/source?W=4'],
+  ];
+  for (const [method, args, suffix] of cases) {
+    const result = await backend[method](...args);
+    assert.deepEqual(result, range, `${method} returns the parsed range`);
+    const call = calls.at(-1);
+    assert.equal(call.url, `http://127.0.0.1:8080${suffix}`, method);
+    assert.equal(call.method, 'GET');
+    assert.equal(call.headers.accept, 'application/json');
+    assert.equal(call.body, undefined);
+  }
+  assert.equal(calls.length, cases.length);
+});
+
+test('URLs: source endpoints with no parameters have no query string', async () => {
+  const { backend, calls } = client({ default: { status: 200, body: { file: 'rtl/top.sv', start_line: 1, end_line: 1 } } });
+  const cases = [
+    ['getSource', ['leaf'], '/api/modules/leaf/source'],
+    ['getInstanceSource', ['leaf', 'u'], '/api/modules/leaf/instances/u/source'],
+    ['getPortSource', ['leaf', 'din'], '/api/modules/leaf/ports/din/source'],
+    ['getNetSource', ['leaf', 'din'], '/api/modules/leaf/nets/din/source'],
+    ['getBlockSource', ['leaf', 'always@1'], '/api/modules/leaf/blocks/always%401/source'],
+  ];
+  for (const [method, args, suffix] of cases) {
+    await backend[method](...args);
+    assert.equal(calls.at(-1).url, `http://127.0.0.1:8080${suffix}`, `${method} with default parameters`);
+    await backend[method](...args, {});
+    assert.equal(calls.at(-1).url, `http://127.0.0.1:8080${suffix}`, `${method} with empty parameters`);
+  }
+  assert.equal(calls.length, cases.length * 2);
+});
+
 test('URLs: base URL normalization and module names', () => {
   assert.equal(normalizeBaseUrl(' http://127.0.0.1:8080/ '), 'http://127.0.0.1:8080');
   assert.equal(normalizeBaseUrl('https://host:9443/base/'), 'https://host:9443/base');
@@ -68,6 +108,7 @@ test('URLs: base URL normalization and module names', () => {
   for (const bad of ['', 'a b', 'a/b', '../x', 'a?b', 'a#b', null, 42]) assert.throws(() => modulePath(bad), /not a module name/);
   assert.equal(variantQuery({}), '');
   assert.equal(variantQuery({ A: '1', B: 'x y' }), '?A=1&B=x+y');
+  assert.equal(variantQuery({ N: 'a b&c=d', P: '[0].x' }), '?N=a+b%26c%3Dd&P=%5B0%5D.x');
 });
 
 test('layout document: read, write, and the body is the document', async () => {
@@ -123,6 +164,34 @@ test('errors: a non-object body is reported for both success and failure', async
   await assert.rejects(failing.getGraph('leaf'), /not JSON/);
 });
 
+test('errors: source endpoints report status, diagnostic and URL', async () => {
+  const cases = [
+    ['getSource', ['nope'], '/api/modules/nope/source'],
+    ['getInstanceSource', ['nope', 'u'], '/api/modules/nope/instances/u/source'],
+    ['getPortSource', ['nope', 'p'], '/api/modules/nope/ports/p/source'],
+    ['getNetSource', ['nope', 'n'], '/api/modules/nope/nets/n/source'],
+    ['getBlockSource', ['nope', 'b'], '/api/modules/nope/blocks/b/source'],
+  ];
+  for (const [method, args, suffix] of cases) {
+    const { backend } = client({ default: { status: 404, body: { error: 'module not found: nope' } } });
+    await assert.rejects(backend[method](...args), (error) => {
+      assert.equal(error.name, 'BackendError');
+      assert.equal(error.status, 404);
+      assert.equal(error.url, `http://127.0.0.1:8080${suffix}`);
+      assert.match(error.message, /Module "nope" was not found/);
+      return true;
+    }, method);
+  }
+  const { backend } = client({ default: { status: 500, body: { error: 'database is locked' } } });
+  await assert.rejects(backend.getPortSource('leaf', 'din', { W: '4' }), (error) => {
+    assert.equal(error.name, 'BackendError');
+    assert.equal(error.status, 500);
+    assert.equal(error.url, 'http://127.0.0.1:8080/api/modules/leaf/ports/din/source?W=4');
+    assert.match(error.message, /failed \(HTTP 500\): database is locked/);
+    return true;
+  });
+});
+
 test('errors: an unreachable backend names the address and the cause', async () => {
   const cause = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8080'), { code: 'ECONNREFUSED' });
   const { backend } = client({ default: Object.assign(new TypeError('fetch failed'), { cause }) });
@@ -155,4 +224,23 @@ test('errors: an aborted request is not reported as a backend failure', async ()
   });
   const backend = createClient({ baseUrl: 'http://127.0.0.1:1', fetch });
   await assert.rejects(backend.getGraph('leaf', {}, controller.signal), /Request superseded/);
+});
+
+test('errors: source requests forward the signal and report a superseded request', async () => {
+  const requests = [
+    (backend, signal) => backend.getSource('leaf', {}, signal),
+    (backend, signal) => backend.getInstanceSource('leaf', 'u', {}, signal),
+    (backend, signal) => backend.getPortSource('leaf', 'p', {}, signal),
+    (backend, signal) => backend.getNetSource('leaf', 'n', {}, signal),
+    (backend, signal) => backend.getBlockSource('leaf', 'b', {}, signal),
+  ];
+  for (const request of requests) {
+    const controller = new AbortController();
+    const fetch = async (url, options) => new Promise((resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+      controller.abort();
+    });
+    const backend = createClient({ baseUrl: 'http://127.0.0.1:1', fetch });
+    await assert.rejects(request(backend, controller.signal), /Request superseded/);
+  }
 });
