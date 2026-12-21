@@ -778,6 +778,11 @@ async function main() {
                 await until('the page to reach the ready state', async () => (await app.locator('body').getAttribute('data-state')) === 'ready');
                 assert.equal(await contentOf(app, '#status'), '', 'a finished render leaves the status line empty');
                 note('the ready page has an empty status line');
+                for (const id of ['group-selection', 'rename-block', 'remove-members']) {
+                    const button = app.locator(`#${id}`);
+                    assert.equal(await button.count(), 1, `#${id} is in the header`);
+                    assert.equal(await button.isDisabled(), true, `#${id} starts disabled with no selection`);
+                }
 
                 step('the extension started its own backend from the configured settings');
                 let started = [];
@@ -964,8 +969,8 @@ async function main() {
                 await window.mouse.down();
                 await window.mouse.move(target.x, target.y, { steps: 12 });
                 await window.mouse.up();
-                await until('the save confirmation', async () => /Saved instance:g\[0\]\.u at /.test((await textOf(app, '#status')) ?? ''));
-                const saved = await textOf(app, '#status');
+                await until('the save confirmation', async () => ((await textOf(app, '#status')) ?? '').trim() === 'Layout saved.');
+                const saved = ((await textOf(app, '#status')) ?? '').trim();
                 assert.equal(await app.locator('#inspector').isHidden(), true, 'dragging must not open the inspector');
                 assert.equal(await app.locator('#main').getAttribute('data-inspector'), 'closed');
                 assert.equal(await app.locator('body').evaluate(() => window.getSelection().toString()), '',
@@ -978,7 +983,7 @@ async function main() {
                 const after = await instance.getAttribute('transform');
                 assert.notEqual(after, before, 'the drag did not move the symbol');
                 const [, x, y] = /translate\((-?[\d.]+) (-?[\d.]+)\)/.exec(after);
-                assert.match(saved, new RegExp(`Saved instance:g\\[0\\]\\.u at ${Number(x)}, ${Number(y)}\\.`));
+                assert.equal(saved, 'Layout saved.', 'the host announces that the layout document was saved');
                 const stored = readLayoutDocument(hosted.database);
                 if (!stored) {
                     const rows = readDatabase(hosted.database, 'SELECT module_name, parameters FROM module_layouts');
@@ -1131,6 +1136,72 @@ async function main() {
                 note(`tabs left: ${JSON.stringify(remaining)}`);
                 await window.screenshot({ path: path.join(SCREENS, '05-full-width.png') });
                 await app.locator('body').screenshot({ path: path.join(SCREENS, '05-full-width-page.png') });
+
+                step('group a member in a logic block, collapse and expand it, and restore it after Refresh');
+                // The new header actions act on the current selection. With an
+                // instance selected the Group button is enabled while Rename
+                // (logic block only) and Remove (member of a block only) stay
+                // disabled; the host asks for the block name in the quick input.
+                const groupButton = app.locator('#group-selection');
+                const renameButton = app.locator('#rename-block');
+                const removeButton = app.locator('#remove-members');
+                await instance.locator('rect.body').click({ position: { x: 40, y: 20 } });
+                await app.locator('#inspector').waitFor({ state: 'visible' });
+                assert.equal(await groupButton.isEnabled(), true, 'Group is enabled for a selected instance');
+                assert.equal(await renameButton.isDisabled(), true, 'Rename needs a selected logic block');
+                assert.equal(await removeButton.isDisabled(), true, 'Remove needs a member of a logic block');
+                await groupButton.click();
+                const nameInput = window.locator('.quick-input-widget input');
+                await nameInput.waitFor({ state: 'visible', timeout: 15000 });
+                await nameInput.fill('front');
+                await nameInput.press('Enter');
+                const logicBlock = app.locator('[data-kind="logicBlock"]');
+                await until('the new logic block to render', async () => {
+                    if ((await logicBlock.count()) !== 1) return null;
+                    const classes = (await logicBlock.first().getAttribute('class')) ?? '';
+                    return classes.includes('expanded') && /front/.test((await logicBlock.first().textContent()) ?? '');
+                }, { timeout: 30000 });
+                assert.equal(await logicBlock.count(), 1, 'the grouped selection draws one logic block frame');
+                assert.equal(await app.locator('[data-key="instance:g[0].u"]').count(), 1, 'the member stays drawn inside the expanded frame');
+                const frameBox = await logicBlock.first().boundingBox();
+                const memberBox = await app.locator('[data-key="instance:g[0].u"] rect.body').boundingBox();
+                assert.ok(frameBox && memberBox && frameBox.x <= memberBox.x && frameBox.y <= memberBox.y
+                    && frameBox.x + frameBox.width >= memberBox.x + memberBox.width
+                    && frameBox.y + frameBox.height >= memberBox.y + memberBox.height,
+                    'the expanded frame encloses its member');
+                assert.equal(await logicBlock.locator('[data-collapse]').count(), 1, 'the block has one collapse button');
+                await logicBlock.locator('[data-collapse]').click();
+                await until('the collapsed block to save', async () => ((await textOf(app, '#status')) ?? '').trim() === 'Layout saved.');
+                await until('the block to render collapsed', async () => ((await logicBlock.first().getAttribute('class')) ?? '').includes('collapsed'));
+                assert.equal(await app.locator('[data-key="instance:g[0].u"]').count(), 0, 'the collapsed block hides its member');
+                let layoutDocument = readLayoutDocument(hosted.database);
+                let blockEntries = layoutDocument?.['liveSchematic.preview']?.logicBlocks ?? {};
+                let blockIds = Object.keys(blockEntries);
+                assert.equal(blockIds.length, 1, 'the layout document stores the collapsed logic block');
+                assert.equal(blockEntries[blockIds[0]].collapsed, true);
+                assert.ok(Number.isFinite(blockEntries[blockIds[0]].x) && Number.isFinite(blockEntries[blockIds[0]].y));
+                await app.locator('#refresh').click();
+                await until('Refresh to restore the collapsed block', async () => {
+                    const state = await app.locator('body').getAttribute('data-state');
+                    const status = await contentOf(app, '#status');
+                    if (state !== 'ready' || status !== '') return null;
+                    if ((await logicBlock.count()) !== 1) return null;
+                    return ((await logicBlock.first().getAttribute('class')) ?? '').includes('collapsed');
+                });
+                assert.equal(await app.locator('[data-key="instance:g[0].u"]').count(), 0, 'Refresh restores the collapsed state');
+                assert.equal(await logicBlock.first().getAttribute('transform'),
+                    `translate(${blockEntries[blockIds[0]].x} ${blockEntries[blockIds[0]].y})`,
+                    'the collapsed card returns at its stored position');
+                await logicBlock.first().locator('[data-collapse]').click();
+                await until('the expanded block to save', async () => ((await textOf(app, '#status')) ?? '').trim() === 'Layout saved.');
+                assert.equal(await app.locator('[data-key="instance:g[0].u"]').count(), 1, 'expanding shows the member again');
+                layoutDocument = readLayoutDocument(hosted.database);
+                blockEntries = layoutDocument?.['liveSchematic.preview']?.logicBlocks ?? {};
+                blockIds = Object.keys(blockEntries);
+                assert.equal(blockIds.length, 1);
+                assert.equal(blockEntries[blockIds[0]].collapsed, false, 'expanding persists collapsed:false');
+                await app.locator('body').screenshot({ path: path.join(SCREENS, '06-logic-block.png') });
+                note('grouped, collapsed, restored after Refresh and expanded the logic block');
 
                 step('no uncaught page error, no console error from our files');
                 assert.deepEqual(errors, [], `uncaught page errors: ${errors.join(' | ')}`);

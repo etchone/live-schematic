@@ -12,6 +12,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture, loadScene } = require('./helpers');
+const { assign, net, makeGraph, logicGraph, twoBlockGraph, recursiveOverlapGraph } = require('./logic-fixtures');
 const scene = loadScene();
 
 // scene.js runs in its own context, so its arrays and objects have that
@@ -2225,4 +2226,372 @@ test('routing: real fpnew_top routes every net with zero strict collinear confli
   // produces byte-for-byte the same routes.
   const rerun = scene.routes(scene.buildScene(fixture('fpnew_top')));
   assert.deepEqual(plain(rerun), plain(entries), 'the same fpnew_top keeps its routes');
+});
+
+// ---- logic blocks ----------------------------------------------------------
+
+test('logic blocks: expanded frames enclose their members and child blocks on the unified grid', () => {
+  const graph = logicGraph();
+  const built = scene.buildScene(graph);
+  assert.deepEqual(plain(built.problems), [], 'the logic graph has no graph problems');
+  const block = (id) => built.logicBlocks.find((candidate) => candidate.id === id);
+  const alpha = block(7);
+  const inner = block(10);
+  const beta = block(8);
+  const empty = block(11);
+  assert.ok(alpha && inner && beta && empty, 'every logic block is present');
+  assert.deepEqual(plain(alpha.children), [10]);
+  assert.equal(alpha.parentId, null);
+  assert.equal(inner.parentId, 7);
+  assert.deepEqual(plain(alpha.symbolKeys), ['block:fa', 'block:fb']);
+  assert.deepEqual(plain(inner.symbolKeys), ['block:fb']);
+  assert.deepEqual(plain(beta.symbolKeys), ['block:fc', 'block:fd']);
+
+  const contains = (frame, x, y, width, height) => frame.x <= x && frame.y <= y
+    && frame.x + frame.width >= x + width && frame.y + frame.height >= y + height;
+  for (const item of [alpha, inner, beta]) {
+    assert.equal(item.collapsed, false);
+    assert.equal(item.hidden, false);
+    assert.equal(item.empty, false);
+    assert.ok(onPhase(item.x) && onPhase(item.y), `${item.name} top-left is on 4+8n`);
+    assert.equal(item.width % GRID, 0, `${item.name} width is a multiple of 8`);
+    assert.equal(item.height % GRID, 0, `${item.name} height is a multiple of 8`);
+    assert.equal(item.x, item.frame.x, `${item.name} expanded x is its frame x`);
+    assert.equal(item.y, item.frame.y, `${item.name} expanded y is its frame y`);
+    assert.equal(item.width, item.frame.width);
+    assert.equal(item.height, item.frame.height);
+    for (const key of item.symbolKeys) {
+      const symbol = built.allSymbols.find((candidate) => candidate.key === key);
+      assert.ok(symbol, `${item.name} member ${key} exists`);
+      assert.ok(contains(item.frame, symbol.x, symbol.y, symbol.width, symbol.height), `${item.name} frame encloses ${key}`);
+    }
+    for (const childId of item.children) {
+      const child = block(childId);
+      assert.ok(contains(item.frame, child.x, child.y, child.width, child.height), `${item.name} frame encloses child ${child.name}`);
+    }
+  }
+  assert.ok(alpha.frame.x <= inner.frame.x && alpha.frame.y <= inner.frame.y);
+  assert.ok(alpha.frame.x + alpha.frame.width >= inner.frame.x + inner.frame.width);
+  assert.ok(alpha.frame.y + alpha.frame.height >= inner.frame.y + inner.frame.height);
+
+  assert.equal(empty.empty, true);
+  assert.equal(empty.collapsed, false);
+  assert.equal(empty.hidden, false);
+  assert.ok(onPhase(empty.x) && onPhase(empty.y), 'the empty placeholder is on 4+8n');
+  assert.equal(empty.width, 176);
+  assert.equal(empty.height, 32);
+  assert.deepEqual(plain(empty.frame), { x: empty.x, y: empty.y, width: 176, height: 32 });
+});
+
+test('logic block layout entries position collapsed cards and empty placeholders, snapping to 4+8n', () => {
+  const built = scene.buildScene(logicGraph(), {
+    logicBlocks: {
+      '11': { collapsed: false, x: 300, y: 404 },
+      '8': { collapsed: true, x: 141, y: 221 },
+    },
+  });
+  const block = (id) => built.logicBlocks.find((candidate) => candidate.id === id);
+  const empty = block(11);
+  assert.equal(empty.empty, true);
+  assert.equal(empty.x, 300);
+  assert.equal(empty.y, 404);
+  assert.equal(empty.width, 176);
+  assert.equal(empty.height, 32);
+  assert.deepEqual(plain(empty.frame), { x: 300, y: 404, width: 176, height: 32 });
+
+  const beta = block(8);
+  assert.equal(beta.collapsed, true);
+  assert.equal(beta.hidden, false);
+  // 141 -> 140 and 221 -> 220 on the unified grid.
+  assert.equal(beta.x, 140);
+  assert.equal(beta.y, 220);
+  assert.ok(onPhase(beta.x) && onPhase(beta.y));
+  assert.equal(beta.width, 176);
+  assert.equal(beta.height % GRID, 0);
+  assert.equal(beta.height, beta.cardHeight);
+  assert.ok(beta.width % GRID === 0 && beta.height % GRID === 0);
+  assert.deepEqual(plain(beta.inPins.map((pin) => pin.name)), ['in2']);
+  assert.deepEqual(plain(beta.outPins.map((pin) => pin.name)), ['out2']);
+  assert.equal(beta.inPins[0].direction, 'input');
+  assert.equal(beta.outPins[0].direction, 'output');
+  assert.equal(beta.inPins[0].dx, 0);
+  assert.equal(beta.outPins[0].dx, 176);
+  assert.deepEqual(plain(beta.inPins[0].point), { x: 140, y: 264 });
+  assert.deepEqual(plain(beta.outPins[0].point), { x: 316, y: 264 });
+});
+
+test('a collapsed logic block hides its descendants and internal wires and exposes direction-aware boundary pins', () => {
+  const built = scene.buildScene(logicGraph(), {
+    logicBlocks: { '7': { collapsed: true, x: 100, y: 204 } },
+  });
+  const block = (id) => built.logicBlocks.find((candidate) => candidate.id === id);
+  const alpha = block(7);
+  const inner = block(10);
+  const beta = block(8);
+  assert.equal(alpha.collapsed, true);
+  assert.equal(alpha.hidden, false);
+  assert.equal(inner.hidden, true, 'a child of a collapsed block is hidden');
+  assert.equal(beta.hidden, false, 'a sibling stays visible');
+  assert.equal(beta.collapsed, false);
+  assert.deepEqual(plain(alpha.inPins.map((pin) => pin.name)), ['in1']);
+  assert.deepEqual(plain(alpha.outPins.map((pin) => pin.name)), ['out1']);
+  assert.equal(alpha.inPins[0].direction, 'input');
+  assert.equal(alpha.outPins[0].direction, 'output');
+  assert.equal(alpha.inPins[0].dx, 0);
+  assert.equal(alpha.outPins[0].dx, 176);
+  assert.deepEqual(plain(alpha.inPins[0].point), { x: 100, y: 248 });
+  assert.deepEqual(plain(alpha.outPins[0].point), { x: 276, y: 248 });
+
+  const symbol = (key) => built.allSymbols.find((candidate) => candidate.key === key);
+  assert.equal(symbol('block:fa').hidden, true);
+  assert.equal(symbol('block:fb').hidden, true);
+  assert.equal(built.symbols.some((item) => item.key === 'block:fa'), false, 'hidden members are not drawn');
+  assert.equal(built.symbols.some((item) => item.key === 'block:fb'), false, 'hidden descendants are not drawn');
+  assert.equal(built.symbols.some((item) => item.key === 'block:fc'), true, 'visible siblings stay drawn');
+
+  const wire = (name) => built.wires.find((entry) => entry.net === name);
+  assert.equal(wire('mid1'), undefined, 'the internal net has no visible endpoint');
+  const in1 = wire('in1');
+  assert.ok(in1, 'the crossing input net is still drawn');
+  assert.equal(in1.drivers.length, 1);
+  assert.equal(in1.consumers.length, 1, 'only the boundary pin consumes the input net');
+  assert.deepEqual(plain(in1.consumers[0]), { x: 100, y: 248 });
+  const out1 = wire('out1');
+  assert.ok(out1, 'the crossing output net is still drawn');
+  assert.equal(out1.drivers.length, 1, 'only the boundary pin drives the output net');
+  assert.equal(out1.consumers.length, 1);
+  assert.deepEqual(plain(out1.drivers[0]), { x: 276, y: 248 });
+});
+
+test('nested logic blocks keep independent collapse state across parent collapse and expand', () => {
+  const built = scene.buildScene(logicGraph(), {
+    logicBlocks: {
+      '7': { collapsed: true, x: 100, y: 204 },
+      '10': { collapsed: true, x: 300, y: 404 },
+    },
+  });
+  const block = (id) => built.logicBlocks.find((candidate) => candidate.id === id);
+  const symbol = (key) => built.allSymbols.find((candidate) => candidate.key === key);
+  let alpha = block(7);
+  const inner = block(10);
+  assert.equal(alpha.collapsed, true);
+  assert.equal(inner.collapsed, true);
+  assert.equal(inner.hidden, true);
+
+  // Expanding the parent reveals the child as a collapsed card, not expanded.
+  alpha.collapsed = false;
+  scene.syncScene(built);
+  alpha = block(7);
+  assert.equal(alpha.collapsed, false);
+  assert.equal(inner.collapsed, true, 'the child keeps its own collapsed state');
+  assert.equal(inner.hidden, false, 'the child card is visible again');
+  assert.equal(inner.x, 300);
+  assert.equal(inner.y, 404);
+  assert.equal(symbol('block:fa').hidden, false);
+  assert.equal(symbol('block:fb').hidden, true);
+  assert.deepEqual(plain(inner.inPins.map((pin) => pin.name)), ['mid1']);
+  assert.deepEqual(plain(inner.outPins.map((pin) => pin.name)), ['out1']);
+  const mid1 = built.wires.find((entry) => entry.net === 'mid1');
+  assert.ok(mid1, 'the net leaving the child is drawn');
+  assert.equal(mid1.drivers.length, 1);
+  assert.equal(mid1.consumers.length, 1);
+  assert.deepEqual(plain(mid1.consumers[0]), { x: 300, y: 448 }, 'the net ends on the child card input pin');
+  const out1 = built.wires.find((entry) => entry.net === 'out1');
+  assert.ok(out1);
+  assert.deepEqual(plain(out1.drivers[0]), { x: 476, y: 448 }, 'the child card output pin drives the net');
+
+  // Collapsing the parent while expanding the child keeps the child collapsed
+  // underneath (hidden but state preserved).
+  alpha.collapsed = true;
+  inner.collapsed = false;
+  scene.syncScene(built);
+  assert.equal(alpha.collapsed, true);
+  assert.equal(inner.collapsed, false);
+  assert.equal(inner.hidden, true);
+  assert.equal(symbol('block:fa').hidden, true);
+  assert.equal(symbol('block:fb').hidden, true);
+  assert.deepEqual(plain(alpha.inPins.map((pin) => pin.name)), ['in1']);
+  assert.deepEqual(plain(alpha.outPins.map((pin) => pin.name)), ['out1']);
+  const alphaIn = built.wires.find((entry) => entry.net === 'in1');
+  assert.ok(alphaIn, 'the input net crosses the collapsed parent');
+  assert.deepEqual(plain(alpha.inPins[0].point), { x: alpha.x, y: alpha.y + 44 });
+  assert.deepEqual(plain(alphaIn.consumers[0]), plain(alpha.inPins[0].point));
+});
+
+test('blockSubtree returns the recursive symbols and logic blocks of a subtree', () => {
+  const built = scene.buildScene(logicGraph());
+  const subtree = (id) => {
+    const result = scene.blockSubtree(built, id);
+    return { symbols: result.symbols.map((item) => item.key), blocks: result.blocks.map((item) => item.id) };
+  };
+  assert.deepEqual(plain(subtree(7)), { symbols: ['block:fa', 'block:fb'], blocks: [7, 10] });
+  assert.deepEqual(plain(subtree(10)), { symbols: ['block:fb'], blocks: [10] });
+  assert.deepEqual(plain(subtree(8)), { symbols: ['block:fc', 'block:fd'], blocks: [8] });
+  assert.deepEqual(plain(subtree(11)), { symbols: [], blocks: [11] });
+  assert.deepEqual(plain(subtree(999)), { symbols: [], blocks: [] });
+});
+
+test('resolveOverlaps shifts an overlapping sibling down on a tie, by only y and on the 8 px grid, and never compresses', () => {
+  const graph = twoBlockGraph();
+  const fixed = { 'block:a': { x: 100, y: 100 }, 'block:b': { x: 100, y: 100 } };
+  const built = scene.buildScene(graph, { fixed, logicBlocks: {} });
+  const block = (id) => built.logicBlocks.find((candidate) => candidate.id === id);
+  const a = block(1);
+  const b = block(2);
+  const symbolB = built.allSymbols.find((candidate) => candidate.key === 'block:b');
+  assert.equal(a.frame.y, b.frame.y, 'the two frames start at the same y');
+  assert.equal(a.frame.height, b.frame.height);
+  const initialBx = b.x;
+  const initialBy = b.y;
+  const updates = scene.resolveOverlaps(built, { blocks: [1] });
+  assert.equal(a.collapsed, false);
+  assert.equal(b.x, initialBx, 'the moved sibling keeps its x');
+  assert.equal(b.frame.x, initialBx);
+  assert.equal(b.frame.y, 196, 'up and down tie at 128 px; the lower position wins');
+  assert.equal(b.y, b.frame.y, 'an expanded block y follows its frame');
+  assert.equal(b.frame.y - (a.frame.y + a.frame.height), 16, 'the frames keep the standard 16 px gap');
+  assert.equal(b.y - initialBy, 128);
+  assert.ok(onPhase(b.x) && onPhase(b.y));
+  assert.equal(symbolB.x, 100);
+  assert.equal(symbolB.y, 228, 'the member of the moved block also moved by 128 px');
+  assert.deepEqual(plain(updates.nodes), { 'block:b': { x: 100, y: 228 } });
+  assert.deepEqual(plain(updates.logicBlocks), {});
+
+  // A sibling with a larger gap is not moved closer (no compression).
+  const spaced = scene.buildScene(graph, {
+    fixed: { 'block:a': { x: 100, y: 100 }, 'block:b': { x: 100, y: 404 } },
+    logicBlocks: {},
+  });
+  const spacedB = spaced.logicBlocks.find((candidate) => candidate.id === 2);
+  const spacedSymbol = spaced.allSymbols.find((candidate) => candidate.key === 'block:b');
+  const spacedY = spacedB.y;
+  const spacedSymbolY = spacedSymbol.y;
+  const untouched = scene.resolveOverlaps(spaced, { blocks: [1] });
+  assert.deepEqual(plain(untouched), { nodes: {}, logicBlocks: {} });
+  assert.equal(spacedB.y, spacedY, 'the non-overlapping sibling stays put');
+  assert.equal(spacedSymbol.y, spacedSymbolY, 'the non-overlapping sibling member stays put');
+  const unknown = scene.resolveOverlaps(spaced, { blocks: [999] });
+  assert.deepEqual(plain(unknown), { nodes: {}, logicBlocks: {} }, 'an unknown block id changes nothing');
+});
+
+test('resolveOverlaps treats top-level port rows and unowned symbols as siblings', () => {
+  const rowGraph = makeGraph({
+    name: 'row-sibling',
+    ports: [{ name: 'in', direction: 'input', bit_width: 1, source: null }],
+    nets: [net('in')],
+    blocks: [assign('a', ['in'], [])],
+    logic_blocks: [{ id: 1, name: 'A', parent_id: null, members: [{ kind: 'block', name: 'a' }] }],
+  });
+  const fixed = { 'block:a': { x: 100, y: 100 }, 'port:in': { x: 100, y: 100 } };
+  const rowScene = scene.buildScene(rowGraph, { fixed, logicBlocks: {} });
+  const row = rowScene.rows.find((candidate) => candidate.key === 'port:in');
+  const rowBlock = rowScene.logicBlocks.find((candidate) => candidate.id === 1);
+  assert.equal(row.y, 100);
+  assert.equal(rowBlock.frame.y + rowBlock.frame.height, 180);
+  const rowUpdates = scene.resolveOverlaps(rowScene, { blocks: [1] });
+  assert.equal(row.x, 100, 'a row moves only in y');
+  assert.equal(row.y, 28, 'the row moves up because that is the smaller grid shift');
+  assert.equal(rowBlock.frame.y - (row.y + row.height), 16);
+  assert.deepEqual(plain(rowUpdates.nodes), { 'port:in': { x: 100, y: 28 } });
+  assert.deepEqual(plain(rowUpdates.logicBlocks), {});
+
+  const freeGraph = makeGraph({
+    name: 'free-sibling',
+    blocks: [assign('a'), assign('free')],
+    logic_blocks: [{ id: 1, name: 'A', parent_id: null, members: [{ kind: 'block', name: 'a' }] }],
+  });
+  const freeScene = scene.buildScene(freeGraph, {
+    fixed: { 'block:a': { x: 100, y: 100 }, 'block:free': { x: 100, y: 100 } },
+    logicBlocks: {},
+  });
+  const free = freeScene.symbols.find((candidate) => candidate.key === 'block:free');
+  const freeBlock = freeScene.logicBlocks.find((candidate) => candidate.id === 1);
+  assert.equal(free.y, 100);
+  const freeUpdates = scene.resolveOverlaps(freeScene, { blocks: [1] });
+  assert.equal(free.x, 100);
+  assert.equal(free.y, 196, 'the unowned symbol moves down by the smaller grid shift');
+  assert.equal(free.y - (freeBlock.frame.y + freeBlock.frame.height), 16);
+  assert.deepEqual(plain(freeUpdates.nodes), { 'block:free': { x: 100, y: 196 } });
+  assert.deepEqual(plain(freeUpdates.logicBlocks), {});
+});
+
+test('resolveOverlaps moves a sibling block with its subtree and recurses to ancestors whose frame grows', () => {
+  const graph = recursiveOverlapGraph();
+  const fixed = {
+    'block:fc': { x: 100, y: 100 },
+    'block:fd': { x: 100, y: 116 },
+    'block:fs': { x: 100, y: 236 },
+  };
+  const built = scene.buildScene(graph, { fixed, logicBlocks: {} });
+  const block = (id) => built.logicBlocks.find((candidate) => candidate.id === id);
+  const symbol = (key) => built.allSymbols.find((candidate) => candidate.key === key);
+  const P = block(10);
+  const C = block(11);
+  const S = block(12);
+  const fd = symbol('block:fd');
+  const fs = symbol('block:fs');
+  const before = {
+    pHeight: P.frame.height,
+    sY: S.frame.y,
+    fsY: fs.y,
+    cY: C.frame.y,
+    cHeight: C.frame.height,
+  };
+  assert.equal(P.frame.y + P.frame.height, 196);
+  assert.equal(S.frame.y, 204);
+  assert.ok(P.frame.y + P.frame.height < S.frame.y, 'P and S do not overlap before the child adjustment');
+
+  // Starting from C: its direct sibling fd moves, growing P, which then
+  // pushes its root sibling S (and fs with it) down.
+  const updates = scene.resolveOverlaps(built, { blocks: [11] });
+  assert.equal(fd.x, 100);
+  assert.equal(fd.y, 196, 'fd moves down minimally inside P');
+  assert.equal(fs.x, 100);
+  assert.equal(fs.y, 324, 'fs moves with its block S');
+  assert.equal(S.frame.y, 292);
+  assert.equal(S.frame.y - before.sY, fs.y - before.fsY, 'the whole S subtree translates by one displacement');
+  assert.ok(S.frame.y > before.sY);
+  assert.ok(P.frame.height > before.pHeight, 'P frame grew after fd moved');
+  assert.equal(P.frame.height, 240);
+  assert.equal(P.frame.y + P.frame.height, 276);
+  assert.equal(S.frame.y - (P.frame.y + P.frame.height), 16, 'P and S keep the standard 16 px gap');
+  assert.equal(C.frame.y, before.cY);
+  assert.equal(C.frame.height, before.cHeight);
+  assert.deepEqual(plain(updates.nodes), { 'block:fd': { x: 100, y: 196 }, 'block:fs': { x: 100, y: 324 } });
+  assert.deepEqual(plain(updates.logicBlocks), {});
+});
+
+test('buildLayout only resolves overlaps when explicit blocks are requested and returns the updates', () => {
+  const graph = twoBlockGraph();
+  const fixed = { 'block:a': { x: 100, y: 100 }, 'block:b': { x: 100, y: 100 } };
+  const automatic = scene.buildLayout(graph, { fixed, logicBlocks: {} });
+  assert.deepEqual(plain(automatic.updates), { nodes: {}, logicBlocks: {} });
+  const plainA = automatic.scene.logicBlocks.find((candidate) => candidate.id === 1);
+  const plainB = automatic.scene.logicBlocks.find((candidate) => candidate.id === 2);
+  assert.equal(plainB.frame.y, plainA.frame.y, 'without options.blocks the overlap is left alone');
+  assert.ok(Array.isArray(automatic.routes));
+
+  const adjusted = scene.buildLayout(graph, { fixed, logicBlocks: {}, blocks: [1] });
+  assert.deepEqual(plain(adjusted.updates), { nodes: { 'block:b': { x: 100, y: 228 } }, logicBlocks: {} });
+  const adjustedA = adjusted.scene.logicBlocks.find((candidate) => candidate.id === 1);
+  const adjustedB = adjusted.scene.logicBlocks.find((candidate) => candidate.id === 2);
+  assert.equal(adjustedB.frame.y - (adjustedA.frame.y + adjustedA.frame.height), 16);
+  assert.ok(Array.isArray(adjusted.routes));
+
+  // A collapsed card that is pushed by an explicit block is written back as a
+  // logicBlocks entry, along with the hidden member that moved with it.
+  const collapsed = scene.buildLayout(graph, {
+    fixed,
+    logicBlocks: { '2': { collapsed: true, x: 100, y: 100 } },
+    blocks: [1],
+  });
+  assert.deepEqual(plain(collapsed.updates), {
+    nodes: { 'block:b': { x: 100, y: 196 } },
+    logicBlocks: { '2': { collapsed: true, x: 100, y: 196 } },
+  });
+  const collapsedB = collapsed.scene.logicBlocks.find((candidate) => candidate.id === 2);
+  assert.equal(collapsedB.collapsed, true);
+  assert.equal(collapsedB.y, 196);
+  assert.equal(collapsedB.x, 100);
+  assert.equal(collapsedB.height, 72);
 });

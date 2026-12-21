@@ -6,8 +6,12 @@
 // webview's CSP without inline handlers. The two collaborators come from
 // scene.js, which is loaded first:
 //
-//   window.LiveSchematicScene.buildLayout(graph, { targets, fixed }) -> { scene, routes }
+//   window.LiveSchematicScene.buildLayout(graph, { targets, fixed, logicBlocks })
+//     -> { scene, routes, updates }
 //   window.LiveSchematicScene.routes(scene) -> [{ net, weight, segments, ... }]
+//   window.LiveSchematicScene.syncScene(scene) -> refolds and rebuilds the wires
+//   window.LiveSchematicScene.resolveOverlaps(scene, { blocks? })
+//     -> { nodes, logicBlocks } moved by the overlap rule
 //
 // Host -> page: { type: 'render', graph, targets, layout, notices }
 //               { type: 'status', text } | { type: 'busy', text }
@@ -15,7 +19,9 @@
 // Page -> host: { type: 'ready' }
 //               { type: 'refresh' }
 //               { type: 'source', module, kind: 'instance' | 'block' | 'port' | 'net', name }
-//               { type: 'move', key, x, y }
+//               { type: 'group', parent, members } | { type: 'rename', id, current }
+//               { type: 'remove-members', owner, members, box }
+//               { type: 'layout', nodes?, logicBlocks? }
 //
 // The page never fetches: every backend request, including the layout
 // document, belongs to the extension host. Backend text reaches the page only
@@ -25,9 +31,7 @@
 
   const NS = 'http://www.w3.org/2000/svg';
   const ARROW = 7;
-  const { GRID, snapPhase } = window.LiveSchematicScene;
-  const PHASE = GRID / 2;
-  const snap = (value) => Math.max(PHASE, snapPhase(value));
+  const { GRID, FRAME_TITLE } = window.LiveSchematicScene;
 
   // The page renders inside a themed webview; webview.css stamps whether the
   // theme is dark on the body, which is all the computed colours need.
@@ -35,7 +39,14 @@
     const doc = root.document;
     const body = doc.body;
     const BODY_DARK = body.getAttribute('data-kind') === 'dark';
-    const state = { graph: null, targets: [], layout: { nodes: {}, foreign: false, reason: 'empty' }, scene: null, routes: [], selection: null };
+    const state = {
+      graph: null,
+      targets: [],
+      layout: { nodes: {}, logicBlocks: {}, foreign: false, reason: 'empty' },
+      scene: null,
+      routes: [],
+      selection: [],
+    };
 
     const $ = (id) => doc.getElementById(id);
     const svgNode = (name, attributes = {}, parent) => {
@@ -146,19 +157,36 @@
       return defs;
     }
 
+    const isSelected = (kind, key) => state.selection.some((target) => target.kind === kind && target.key === key);
+    const wireSelected = (net) => state.selection.length === 1
+      && state.selection[0].kind === 'wire' && state.selection[0].net === net;
+
     function draw() {
       const scene = state.scene;
       const canvas = $('diagram');
       clear(canvas);
       if (!scene) return;
-      canvas.setAttribute('viewBox', `0 0 ${Math.max(1, scene.width)} ${Math.max(1, scene.height)}`);
-      canvas.setAttribute('width', String(Math.max(1, scene.width)));
-      canvas.setAttribute('height', String(Math.max(1, scene.height)));
+      let minX = 0;
+      let minY = 0;
+      const include = (x, y) => {
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+      };
+      for (const symbol of scene.symbols) include(symbol.x, symbol.y);
+      for (const row of scene.rows) include(row.x, row.y);
+      for (const block of scene.logicBlocks ?? []) if (!block.hidden) include(block.x, block.y);
+      const viewWidth = Math.max(1, scene.width - minX);
+      const viewHeight = Math.max(1, scene.height - minY);
+      canvas.setAttribute('viewBox', `${minX} ${minY} ${viewWidth} ${viewHeight}`);
+      canvas.setAttribute('width', String(viewWidth));
+      canvas.setAttribute('height', String(viewHeight));
       gridPattern();
-      svgNode('rect', { x: 0, y: 0, width: scene.width, height: scene.height, fill: 'url(#grid-major)', class: 'canvas' }, canvas);
+      svgNode('rect', { x: minX, y: minY, width: viewWidth, height: viewHeight, fill: 'url(#grid-major)', class: 'canvas' }, canvas);
+      const blocks = svgNode('g', { class: 'logic-blocks' }, canvas);
+      for (const block of scene.logicBlocks ?? []) if (!block.hidden && !block.collapsed) drawLogicBlockFrame(blocks, block);
       const wires = svgNode('g', { class: 'wires' }, canvas);
       for (const entry of state.routes) {
-        const selected = state.selection && state.selection.kind === 'wire' && state.selection.net === entry.net;
+        const selected = wireSelected(entry.net);
         const group = svgNode('g', { class: `wire weight-${entry.weight} dir-${entry.direction}${entry.bus ? ' bus' : ''}${selected ? ' selected' : ''}`, 'data-net': entry.net, tabindex: 0, role: 'img', 'aria-label': `net ${entry.net}` }, wires);
         svgNode('path', { d: pathOf(entry.segments), class: 'wire-line', 'stroke-width': strokeWeight(entry) }, group);
         const wire = scene.wires.find((candidate) => candidate.net === entry.net);
@@ -168,30 +196,43 @@
       const symbols = svgNode('g', { class: 'symbols' }, canvas);
       for (const row of scene.rows) drawRow(symbols, row);
       for (const symbol of scene.symbols) drawSymbol(symbols, symbol);
+      for (const block of scene.logicBlocks ?? []) if (!block.hidden && block.collapsed) drawLogicBlockCard(symbols, block);
       drawHandles();
     }
 
     // Selection handles: a dashed outline and eight square handles, the way a
     // diagram editor shows what a drag will move.
     function drawHandles() {
-      const selection = state.selection;
-      if (!selection || (selection.kind !== 'symbol' && selection.kind !== 'row')) return;
-      const item = selection.kind === 'symbol' ? state.scene.symbols.find((symbol) => symbol.key === selection.key) : state.scene.rows.find((row) => row.key === selection.key);
-      if (!item) return;
-      const width = selection.kind === 'symbol' ? item.width : item.width2;
-      const height = item.height;
+      if (!state.scene || !state.selection.length) return;
       const layer = svgNode('g', { class: 'handles' }, $('diagram'));
-      svgNode('rect', { x: item.x - 4, y: item.y - 4, width: width + 8, height: height + 8, class: 'selection-outline' }, layer);
-      const points = [
-        [item.x - 4, item.y - 4], [item.x + width / 2, item.y - 4], [item.x + width + 4, item.y - 4],
-        [item.x - 4, item.y + height / 2], [item.x + width + 4, item.y + height / 2],
-        [item.x - 4, item.y + height + 4], [item.x + width / 2, item.y + height + 4], [item.x + width + 4, item.y + height + 4],
-      ];
-      for (const [x, y] of points) svgNode('rect', { x: x - 3, y: y - 3, width: 6, height: 6, class: 'selection-handle' }, layer);
+      for (const target of state.selection) {
+        let item = null;
+        let width = 0;
+        let height = 0;
+        if (target.kind === 'symbol') {
+          item = state.scene.symbols.find((symbol) => symbol.key === target.key);
+          if (item) { width = item.width; height = item.height; }
+        } else if (target.kind === 'row') {
+          item = state.scene.rows.find((row) => row.key === target.key);
+          if (item) { width = item.width2; height = item.height; }
+        } else if (target.kind === 'logicBlock') {
+          item = (state.scene.logicBlocks ?? []).find((block) => block.key === target.key);
+          if (item && item.hidden) item = null;
+          if (item) { width = item.width; height = item.height; }
+        }
+        if (!item) continue;
+        svgNode('rect', { x: item.x - 4, y: item.y - 4, width: width + 8, height: height + 8, class: 'selection-outline' }, layer);
+        const points = [
+          [item.x - 4, item.y - 4], [item.x + width / 2, item.y - 4], [item.x + width + 4, item.y - 4],
+          [item.x - 4, item.y + height / 2], [item.x + width + 4, item.y + height / 2],
+          [item.x - 4, item.y + height + 4], [item.x + width / 2, item.y + height + 4], [item.x + width + 4, item.y + height + 4],
+        ];
+        for (const [x, y] of points) svgNode('rect', { x: x - 3, y: y - 3, width: 6, height: 6, class: 'selection-handle' }, layer);
+      }
     }
 
     function drawSymbol(parent, symbol) {
-      const selected = state.selection && state.selection.kind === 'symbol' && state.selection.key === symbol.key;
+      const selected = isSelected('symbol', symbol.key);
       const group = svgNode('g', {
         class: `symbol kind-${symbol.kind}${selected ? ' selected' : ''}${symbol.resolved === false ? ' unresolved' : ''}`,
         transform: `translate(${symbol.x} ${symbol.y})`,
@@ -241,8 +282,73 @@
       if (tooltip) svgNode('title', { text: tooltip }, group);
     }
 
+    function collapseButton(parent, block, expanded) {
+      const button = svgNode('g', {
+        class: 'collapse',
+        'data-collapse': String(block.id),
+        transform: `translate(${block.width - 22} 4)`,
+        role: 'button',
+        'aria-label': `${expanded ? 'Collapse' : 'Expand'} logic block ${block.name}`,
+      }, parent);
+      svgNode('rect', { width: 16, height: 16, rx: 2, class: 'collapse-box' }, button);
+      svgNode('text', { x: 8, y: 12, 'text-anchor': 'middle', class: 'collapse-sign', text: expanded ? '−' : '+' }, button);
+    }
+
+    function drawLogicBlockFrame(parent, block) {
+      const selected = isSelected('logicBlock', block.key);
+      const group = svgNode('g', {
+        class: `logic-block expanded${selected ? ' selected' : ''}`,
+        transform: `translate(${block.x} ${block.y})`,
+        'data-key': block.key,
+        'data-kind': 'logicBlock',
+        tabindex: 0,
+        role: 'button',
+        'aria-label': `logic block ${block.name}`,
+      }, parent);
+      svgNode('rect', { x: 0, y: 0, width: block.width, height: block.height, class: 'body frame-body' }, group);
+      svgNode('rect', { x: 0, y: 0, width: block.width, height: FRAME_TITLE, class: 'title-band' }, group);
+      const title = fit(block.name, Math.max(4, Math.floor((block.width - 34) / 7.2)));
+      svgNode('text', { x: 10, y: 17, class: 'title', text: title.text }, group);
+      collapseButton(group, block, true);
+      const tooltip = tooltipOf([block.name, title.full]);
+      if (tooltip) svgNode('title', { text: tooltip }, group);
+    }
+
+    function drawLogicBlockCard(parent, block) {
+      const selected = isSelected('logicBlock', block.key);
+      const group = svgNode('g', {
+        class: `symbol kind-logicBlock logic-block collapsed${selected ? ' selected' : ''}`,
+        transform: `translate(${block.x} ${block.y})`,
+        'data-key': block.key,
+        'data-kind': 'logicBlock',
+        tabindex: 0,
+        role: 'button',
+        'aria-label': `logic block ${block.name}`,
+      }, parent);
+      svgNode('rect', { x: 0, y: 0, width: block.width, height: block.height, class: 'body' }, group);
+      const title = fit(block.name, Math.max(4, Math.floor((block.width - 34) / 7.2)));
+      svgNode('text', { x: 10, y: 17, class: 'title', text: title.text }, group);
+      const details = [block.name];
+      if (title.full) details.push(title.full);
+      collapseButton(group, block, false);
+      for (const pin of [...block.inPins, ...block.controls]) {
+        svgNode('rect', { x: -3, y: pin.dy - 2.5, width: 6, height: 5, class: 'port-dot' }, group);
+        const label = pinLabel(pin.name, block);
+        svgNode('text', { x: 9, y: pin.dy + 4, class: 'pin-label', text: label.text }, group);
+        if (label.full) details.push(label.full);
+      }
+      for (const pin of block.outPins) {
+        svgNode('rect', { x: block.width - 3, y: pin.dy - 2.5, width: 6, height: 5, class: 'port-dot' }, group);
+        const label = pinLabel(pin.name, block);
+        svgNode('text', { x: block.width - 9, y: pin.dy + 4, class: 'pin-label', 'text-anchor': 'end', text: label.text }, group);
+        if (label.full) details.push(label.full);
+      }
+      const tooltip = tooltipOf(details);
+      if (tooltip) svgNode('title', { text: tooltip }, group);
+    }
+
     function drawRow(parent, row) {
-      const selected = state.selection && state.selection.kind === 'row' && state.selection.key === row.key;
+      const selected = isSelected('row', row.key);
       const group = svgNode('g', {
         class: `row dir-${row.direction}${selected ? ' selected' : ''}`,
         transform: `translate(${row.x} ${row.y})`,
@@ -265,14 +371,89 @@
     }
 
     // ---- inspector -------------------------------------------------------
-    const selectionId = (target) => (target ? `${target.kind}:${target.kind === 'wire' ? target.net : target.key}` : '');
+    const targetId = (target) => (!target ? '' : target.kind === 'wire' ? `wire:${target.net}` : `${target.kind}:${target.key}`);
+    const sameTarget = (a, b) => targetId(a) === targetId(b);
+    const sameSelection = (a, b) => a.length === b.length && a.every((target, index) => sameTarget(target, b[index]));
+    const findSymbol = (target) => (state.scene?.symbols ?? []).find((symbol) => symbol.key === target.key) ?? null;
+    const findRow = (target) => (state.scene?.rows ?? []).find((row) => row.key === target.key) ?? null;
+    const findBlock = (target) => (state.scene?.logicBlocks ?? []).find((block) => block.key === target.key) ?? null;
+
+    function applySelection(next, redraw = true) {
+      const changed = !sameSelection(state.selection, next);
+      state.selection = next;
+      const has = next.length > 0;
+      $('inspector').hidden = !has;
+      $('main').setAttribute('data-inspector', has ? 'open' : 'closed');
+      if (has) describeSelection(next);
+      updateButtons();
+      if (changed && redraw) draw();
+    }
     function select(target) {
-      const changed = selectionId(state.selection) !== selectionId(target);
-      state.selection = target;
-      $('inspector').hidden = !target;
-      $('main').setAttribute('data-inspector', target ? 'open' : 'closed');
-      if (target) describe(target);
-      if (changed) draw();
+      applySelection(target ? [target] : []);
+    }
+    function toggleTarget(target) {
+      const current = state.selection;
+      const selectable = current.length > 0 && current.every((item) => item.kind === 'symbol' || item.kind === 'logicBlock');
+      if (!selectable) {
+        applySelection([target]);
+        return;
+      }
+      const index = current.findIndex((item) => sameTarget(item, target));
+      const next = index >= 0 ? current.filter((_, at) => at !== index) : [...current, target];
+      applySelection(next);
+    }
+    function refreshInspector() {
+      const has = state.selection.length > 0;
+      $('inspector').hidden = !has;
+      $('main').setAttribute('data-inspector', has ? 'open' : 'closed');
+      if (has) describeSelection(state.selection);
+      updateButtons();
+    }
+
+    function describeSelection(selection) {
+      if (selection.length > 1) {
+        describeMany(selection);
+        return;
+      }
+      describe(selection[0]);
+    }
+
+    function describeMany(selection) {
+      const facts = [['Selected', String(selection.length)]];
+      const labels = selection.map(targetLabel).filter(Boolean);
+      facts.push(['Objects', labels.join(', ') || 'none']);
+      writeFacts(`${selection.length} selected`, facts, [], false);
+    }
+
+    function targetLabel(target) {
+      if (target.kind === 'symbol') {
+        const symbol = findSymbol(target);
+        if (!symbol) return null;
+        return symbol.kind === 'block' ? `function block ${symbol.name}` : `instance ${symbol.name}`;
+      }
+      if (target.kind === 'logicBlock') {
+        const block = findBlock(target);
+        return block ? `logic block ${block.name}` : null;
+      }
+      if (target.kind === 'row') {
+        const row = findRow(target);
+        return row ? `port ${row.name}` : null;
+      }
+      if (target.kind === 'wire') return `net ${target.net}`;
+      return null;
+    }
+
+    function writeFacts(title, facts, pins, source) {
+      write($('inspect-title'), title);
+      fill($('inspect-facts'), facts.map(([key, value]) => {
+        const pair = htmlNode('div', { class: 'pair' });
+        htmlNode('dt', { text: key }, pair);
+        htmlNode('dd', { text: value }, pair);
+        return pair;
+      }));
+      $('inspect-pins').hidden = pins.length === 0;
+      fill($('inspect-pins'), pins.map((line) => htmlNode('li', { text: line })));
+      $('inspect-source').hidden = !source;
     }
 
     function describe(target) {
@@ -281,7 +462,7 @@
       let title = '';
       let source = false;
       if (target.kind === 'symbol') {
-        const symbol = state.scene.symbols.find((candidate) => candidate.key === target.key);
+        const symbol = findSymbol(target);
         if (!symbol) return;
         title = symbol.name;
         facts.push(['Kind', symbol.kind === 'block' ? `function block (${symbol.title})` : `instance of ${symbol.title}`]);
@@ -295,7 +476,7 @@
         for (const pin of symbol.outPins) pins.push(`out ${pin.name}${pin.net ? ` → ${pin.net}` : ''}`);
         source = true;
       } else if (target.kind === 'row') {
-        const row = state.scene.rows.find((candidate) => candidate.key === target.key);
+        const row = findRow(target);
         if (!row) return;
         title = `${row.direction} port ${row.name}`;
         facts.push(['Net', row.net]);
@@ -304,7 +485,19 @@
         const location = sourceFact(row.source);
         if (location) facts.push(['Source', location]);
         source = true;
-      } else {
+      } else if (target.kind === 'logicBlock') {
+        const block = findBlock(target);
+        if (!block) return;
+        title = block.name;
+        const parent = block.parentId === null ? null : (state.scene.logicBlocks ?? []).find((candidate) => candidate.id === block.parentId) ?? null;
+        facts.push(['Kind', 'logic block']);
+        facts.push(['Parent', parent ? parent.name : 'none']);
+        facts.push(['Members', block.members.length ? block.members.map((member) => member.name).join(', ') : 'none']);
+        facts.push(['Collapsed', String(block.collapsed)]);
+        for (const pin of block.inPins) pins.push(`in ${pin.name}${pin.net ? ` ← ${pin.net}` : ''}`);
+        for (const pin of block.outPins) pins.push(`out ${pin.name}${pin.net ? ` → ${pin.net}` : ''}`);
+        source = false;
+      } else if (target.kind === 'wire') {
         const wire = wiresOf(target.net);
         title = `net ${target.net}`;
         facts.push(['Type', wire ? wire.dataType : 'net']);
@@ -314,17 +507,10 @@
         const location = sourceFact(wire?.source);
         if (location) facts.push(['Source', location]);
         source = true;
+      } else {
+        return;
       }
-      write($('inspect-title'), title);
-      fill($('inspect-facts'), facts.map(([key, value]) => {
-        const pair = htmlNode('div', { class: 'pair' });
-        htmlNode('dt', { text: key }, pair);
-        htmlNode('dd', { text: value }, pair);
-        return pair;
-      }));
-      $('inspect-pins').hidden = pins.length === 0;
-      fill($('inspect-pins'), pins.map((line) => htmlNode('li', { text: line })));
-      $('inspect-source').hidden = !source;
+      writeFacts(title, facts, pins, source);
     }
 
     function wiresOf(net) {
@@ -337,6 +523,7 @@
 
     function sourceMessageOf(target) {
       if (!target || !state.scene || !state.graph) return null;
+      if (target.kind === 'logicBlock') return null;
       if (target.kind === 'wire') return { type: 'source', module: state.graph.name, kind: 'net', name: target.net };
       if (target.kind === 'row') {
         const row = state.scene.rows.find((candidate) => candidate.key === target.key);
@@ -349,10 +536,147 @@
       return null;
     }
 
+    function ownerOf(target) {
+      if (target.kind === 'symbol') {
+        const symbol = findSymbol(target);
+        return symbol ? symbol.logicBlockId ?? null : null;
+      }
+      if (target.kind === 'logicBlock') {
+        const block = findBlock(target);
+        return block ? block.parentId ?? null : null;
+      }
+      return null;
+    }
+
+    function memberOf(target) {
+      if (target.kind === 'symbol') {
+        const symbol = findSymbol(target);
+        return symbol ? { kind: symbol.kind === 'instance' ? 'instance' : 'block', name: symbol.name } : null;
+      }
+      if (target.kind === 'logicBlock') {
+        const block = findBlock(target);
+        return block ? { kind: 'logic_block', name: block.name } : null;
+      }
+      return null;
+    }
+
+    function membersOfSelection() {
+      if (!state.scene || !state.selection.length) return null;
+      const members = [];
+      let owner;
+      for (const target of state.selection) {
+        if (target.kind !== 'symbol' && target.kind !== 'logicBlock') return null;
+        const member = memberOf(target);
+        if (!member) return null;
+        const current = ownerOf(target) ?? null;
+        if (owner === undefined) owner = current;
+        else if (owner !== current) return null;
+        members.push(member);
+      }
+      return owner === undefined ? null : { owner, members };
+    }
+
+    function groupMessage() {
+      const selection = membersOfSelection();
+      if (!selection) return null;
+      return { type: 'group', parent: selection.owner, members: selection.members };
+    }
+
+    function renameMessage() {
+      if (state.selection.length !== 1 || state.selection[0].kind !== 'logicBlock') return null;
+      const block = findBlock(state.selection[0]);
+      return block ? { type: 'rename', id: block.id, current: block.name } : null;
+    }
+
+    function removeMessage() {
+      const selection = membersOfSelection();
+      if (!selection || selection.owner === null) return null;
+      const owner = (state.scene?.logicBlocks ?? []).find((block) => block.id === selection.owner);
+      if (!owner) return null;
+      return { type: 'remove-members', owner: selection.owner, members: selection.members, box: { x: owner.x, y: owner.y } };
+    }
+
+    function updateButtons() {
+      const setDisabled = (id, disabled) => {
+        const button = $(id);
+        button.disabled = disabled;
+        if (disabled) button.setAttribute('disabled', '');
+        else button.removeAttribute('disabled');
+      };
+      setDisabled('group-selection', !groupMessage());
+      setDisabled('rename-block', !renameMessage());
+      setDisabled('remove-members', !removeMessage());
+    }
+
     function rebuild() {
-      const layout = window.LiveSchematicScene.buildLayout(state.graph, { targets: state.targets, fixed: state.layout.nodes });
+      const layout = window.LiveSchematicScene.buildLayout(state.graph, {
+        targets: state.targets,
+        fixed: state.layout.nodes,
+        logicBlocks: state.layout.logicBlocks,
+      });
       state.scene = layout.scene;
       state.routes = layout.routes;
+      return layout.updates ?? { nodes: {}, logicBlocks: {} };
+    }
+
+    const graphLogicBlocks = (graph) => (graph && Array.isArray(graph.logic_blocks) ? graph.logic_blocks : []);
+    const memberSignatures = (block) => (Array.isArray(block?.members) ? block.members : [])
+      .map((member) => `${member?.kind}\u0000${member?.name}`)
+      .sort();
+    function changedLogicBlocks(previous, next) {
+      if (!previous) return [];
+      const before = new Map();
+      for (const block of graphLogicBlocks(previous)) {
+        if (block && block.id !== undefined && block.id !== null) before.set(String(block.id), block);
+      }
+      const changed = [];
+      for (const block of graphLogicBlocks(next)) {
+        if (!block || block.id === undefined || block.id === null) continue;
+        const old = before.get(String(block.id));
+        if (!old) {
+          changed.push(block.id);
+          continue;
+        }
+        if ((old.parent_id ?? null) !== (block.parent_id ?? null)) {
+          changed.push(block.id);
+          continue;
+        }
+        const oldMembers = memberSignatures(old);
+        const newMembers = memberSignatures(block);
+        if (oldMembers.length !== newMembers.length || oldMembers.some((value, index) => value !== newMembers[index])) {
+          changed.push(block.id);
+        }
+      }
+      return changed;
+    }
+
+    function mergeLayoutUpdates(updates) {
+      const nodes = updates?.nodes ?? {};
+      const logicBlocks = updates?.logicBlocks ?? {};
+      const nodeKeys = Object.keys(nodes);
+      const blockKeys = Object.keys(logicBlocks);
+      if (!nodeKeys.length && !blockKeys.length) return false;
+      if (nodeKeys.length) {
+        state.layout.nodes = { ...(state.layout.nodes ?? {}) };
+        for (const key of nodeKeys) state.layout.nodes[key] = { x: nodes[key].x, y: nodes[key].y };
+      }
+      if (blockKeys.length) {
+        state.layout.logicBlocks = { ...(state.layout.logicBlocks ?? {}) };
+        for (const id of blockKeys) {
+          state.layout.logicBlocks[id] = {
+            collapsed: Boolean(logicBlocks[id].collapsed),
+            x: logicBlocks[id].x,
+            y: logicBlocks[id].y,
+          };
+        }
+      }
+      if (!state.layout.foreign) {
+        const message = { type: 'layout' };
+        if (nodeKeys.length) message.nodes = nodes;
+        if (blockKeys.length) message.logicBlocks = logicBlocks;
+        api.postMessage(message);
+      }
+      return true;
     }
 
     // ---- host messages ---------------------------------------------------
@@ -371,6 +695,10 @@
       lastClick = null;
       state.scene = null;
       state.routes = [];
+      state.selection = [];
+      $('inspector').hidden = true;
+      $('main').setAttribute('data-inspector', 'closed');
+      updateButtons();
       clear($('diagram'));
     }
 
@@ -387,15 +715,23 @@
         showError({ title: 'Unexpected response', message: 'The host sent a render without a graph.' });
         return;
       }
+      const previousGraph = state.graph;
       state.graph = message.graph;
       state.targets = message.targets || [];
-      state.layout = message.layout || { nodes: {}, foreign: false, reason: 'empty' };
-      state.selection = null;
+      const layout = message.layout || {};
+      state.layout = {
+        nodes: layout.nodes && typeof layout.nodes === 'object' ? { ...layout.nodes } : {},
+        logicBlocks: layout.logicBlocks && typeof layout.logicBlocks === 'object' ? { ...layout.logicBlocks } : {},
+        foreign: layout.foreign === true,
+        reason: layout.reason ?? 'empty',
+      };
+      state.selection = [];
       lastClick = null;
       $('inspector').hidden = true;
       $('error').hidden = true;
       body.setAttribute('data-state', 'busy');
       $('main').setAttribute('data-inspector', 'closed');
+      updateButtons();
       write($('title'), message.graph.name === null || message.graph.name === undefined ? 'Live Schematic' : message.graph.name);
       const parameters = Object.entries(message.graph.parameters || {});
       $('variant').hidden = parameters.length === 0;
@@ -410,11 +746,27 @@
         write(badge, 'foreign layout · read-only');
         badge.title = `The stored layout document cannot be used by this preview (${state.layout.reason}). It is shown with automatic positions and never overwritten.`;
       }
-      rebuild();
+      let updates = rebuild();
+      if (previousGraph && previousGraph.name === message.graph.name) {
+        const changed = changedLogicBlocks(previousGraph, message.graph);
+        if (changed.length) {
+          const adjusted = window.LiveSchematicScene.resolveOverlaps(state.scene, { blocks: changed });
+          state.routes = window.LiveSchematicScene.routes(state.scene);
+          updates = {
+            nodes: { ...(updates.nodes ?? {}), ...(adjusted.nodes ?? {}) },
+            logicBlocks: { ...(updates.logicBlocks ?? {}), ...(adjusted.logicBlocks ?? {}) },
+          };
+        }
+      }
       showNotices([].concat(message.notices || [], state.scene.problems.map((problem) => `Graph: ${problem}`)));
       draw();
       body.setAttribute('data-state', 'ready');
       write($('status'), '');
+      if (state.layout.foreign && mergeLayoutUpdates(updates)) {
+        write($('status'), 'Layout adjusted on screen only: the stored layout document is read only.');
+      } else {
+        mergeLayoutUpdates(updates);
+      }
     }
 
     // ---- interaction -----------------------------------------------------
@@ -425,7 +777,9 @@
         return wire ? { kind: 'wire', net: wire.getAttribute('data-net') } : null;
       }
       const key = element.getAttribute('data-key');
-      return key.indexOf('port:') === 0 ? { kind: 'row', key: key } : { kind: 'symbol', key: key };
+      if (key.indexOf('port:') === 0) return { kind: 'row', key: key };
+      if (key.indexOf('logicBlock:') === 0) return { kind: 'logicBlock', key: key };
+      return { kind: 'symbol', key: key };
     }
 
     let pressed = null;
@@ -434,10 +788,15 @@
     let cleanClicks = 0;
     let lastClick = null;
     const canvas = $('diagram');
+    const canvasWrap = $('canvas-wrap');
     const inspector = $('inspector');
     const inInspector = (node) => {
       for (let element = node; element; element = element.parentNode) if (element === inspector) return true;
       return Boolean(node && node.closest && node.closest('#inspector'));
+    };
+    const inCanvas = (node) => {
+      for (let element = node; element; element = element.parentNode) if (element === canvas || element === canvasWrap) return true;
+      return Boolean(node && node.closest && node.closest('#diagram'));
     };
     const recentTarget = (event) => {
       const click = lastClick;
@@ -449,10 +808,125 @@
         ? event.timeStamp - click.stamp : Date.now() - click.time;
       return elapsed >= 0 && elapsed <= 1000 ? click.target : null;
     };
-    const redraw = (item) => {
-      if (item.pointOf) for (const pin of [...item.inPins, ...item.controls, ...item.outPins]) pin.point = item.pointOf(pin);
+    const collapseOf = (node) => (node && node.closest ? node.closest('[data-collapse]') : null);
+    const snapshotNodes = () => {
+      const before = new Map();
+      for (const symbol of state.scene.allSymbols ?? state.scene.symbols ?? []) before.set(symbol.key, { x: symbol.x, y: symbol.y });
+      for (const row of state.scene.rows ?? []) before.set(row.key, { x: row.x, y: row.y });
+      return before;
+    };
+    const snapshotBlocks = () => {
+      const before = new Map();
+      for (const block of state.scene.logicBlocks ?? []) {
+        before.set(block.key, { x: block.x, y: block.y, frameWidth: block.frame.width, frameHeight: block.frame.height });
+      }
+      return before;
+    };
+    const changedNodes = (before) => {
+      const nodes = {};
+      for (const symbol of state.scene.allSymbols ?? state.scene.symbols ?? []) {
+        const old = before.get(symbol.key);
+        if (old && (old.x !== symbol.x || old.y !== symbol.y)) nodes[symbol.key] = { x: symbol.x, y: symbol.y };
+      }
+      for (const row of state.scene.rows ?? []) {
+        const old = before.get(row.key);
+        if (old && (old.x !== row.x || old.y !== row.y)) nodes[row.key] = { x: row.x, y: row.y };
+      }
+      return nodes;
+    };
+    const changedEntries = (before, storedIds) => {
+      const logicBlocks = {};
+      for (const block of state.scene.logicBlocks ?? []) {
+        const old = before.get(block.key);
+        if (!old || (old.x === block.x && old.y === block.y)) continue;
+        if (!block.collapsed && !block.empty && !storedIds.has(String(block.id))) continue;
+        logicBlocks[String(block.id)] = { collapsed: Boolean(block.collapsed), x: block.x, y: block.y };
+      }
+      return logicBlocks;
+    };
+    const dragPlanFor = (target) => {
+      const symbols = new Set();
+      const rows = new Set();
+      const blocks = new Set();
+      const addSymbol = (symbol) => { if (symbol) symbols.add(symbol); };
+      const addRow = (row) => { if (row) rows.add(row); };
+      const addBlock = (block) => {
+        if (!block) return;
+        const subtree = window.LiveSchematicScene.blockSubtree(state.scene, block.id);
+        for (const symbol of subtree.symbols) addSymbol(symbol);
+        for (const item of subtree.blocks) blocks.add(item);
+      };
+      const expand = (item) => {
+        if (item.kind === 'symbol') addSymbol(findSymbol(item));
+        else if (item.kind === 'logicBlock') addBlock(findBlock(item));
+        else if (item.kind === 'row') addRow(findRow(item));
+      };
+      if (state.selection.some((item) => sameTarget(item, target))) for (const item of state.selection) expand(item);
+      else expand(target);
+      return { symbols: [...symbols], rows: [...rows], blocks: [...blocks] };
+    };
+    const captureDrag = (target, event) => {
+      const plan = dragPlanFor(target);
+      const origins = [];
+      for (const symbol of plan.symbols) origins.push({ kind: 'symbol', item: symbol, x: symbol.x, y: symbol.y });
+      for (const row of plan.rows) origins.push({ kind: 'row', item: row, x: row.x, y: row.y });
+      for (const block of plan.blocks) origins.push({ kind: 'block', item: block, x: block.x, y: block.y });
+      if (!origins.length) return null;
+      return {
+        x: event.clientX,
+        y: event.clientY,
+        pointerId: event.pointerId,
+        moved: false,
+        origins,
+        nodesBefore: snapshotNodes(),
+        blocksBefore: snapshotBlocks(),
+        storedIds: new Set(Object.keys(state.layout.logicBlocks ?? {})),
+      };
+    };
+    const pruneSelection = () => {
+      if (!state.scene) return false;
+      const next = state.selection.filter((target) => {
+        if (target.kind === 'row' || target.kind === 'wire') return true;
+        if (target.kind === 'symbol') return Boolean(findSymbol(target));
+        if (target.kind === 'logicBlock') {
+          const block = findBlock(target);
+          return Boolean(block && !block.hidden);
+        }
+        return false;
+      });
+      const changed = !sameSelection(next, state.selection);
+      state.selection = next;
+      refreshInspector();
+      return changed;
+    };
+    const toggleCollapse = (id) => {
+      if (!state.scene) return;
+      const block = (state.scene.logicBlocks ?? []).find((candidate) => String(candidate.id) === String(id));
+      if (!block || block.hidden) return;
+      const nodesBefore = snapshotNodes();
+      const blocksBefore = snapshotBlocks();
+      const storedIds = new Set(Object.keys(state.layout.logicBlocks ?? {}));
+      const previous = state.layout.logicBlocks?.[String(block.id)];
+      const oldX = block.x;
+      const oldY = block.y;
+      const collapsing = !block.collapsed;
+      block.collapsed = collapsing;
+      const entry = collapsing
+        ? { collapsed: true, x: oldX, y: oldY }
+        : {
+          collapsed: false,
+          x: previous && Number.isFinite(previous.x) ? previous.x : oldX,
+          y: previous && Number.isFinite(previous.y) ? previous.y : oldY,
+        };
+      window.LiveSchematicScene.syncScene(state.scene);
+      if (!collapsing) window.LiveSchematicScene.resolveOverlaps(state.scene, { blocks: [block.id] });
       state.routes = window.LiveSchematicScene.routes(state.scene);
+      pruneSelection();
+      const logicBlocks = changedEntries(blocksBefore, storedIds);
+      logicBlocks[String(block.id)] = entry;
+      mergeLayoutUpdates({ nodes: changedNodes(nodesBefore), logicBlocks });
       draw();
+      write($('status'), state.layout.foreign ? 'Layout changed on screen only: the stored layout document is read only.' : 'Saving layout…');
     };
     const release = (save) => {
       if (!pressed) return;
@@ -472,27 +946,45 @@
       suppressClick = save;
       cleanClicks = 0;
       if (!save) {
-        if (drag.item.x !== drag.originX || drag.item.y !== drag.originY) {
-          drag.item.x = drag.originX;
-          drag.item.y = drag.originY;
-          redraw(drag.item);
+        let changed = false;
+        for (const origin of drag.origins) {
+          if (origin.item.x !== origin.x || origin.item.y !== origin.y) {
+            origin.item.x = origin.x;
+            origin.item.y = origin.y;
+            changed = true;
+          }
+        }
+        if (changed) {
+          window.LiveSchematicScene.syncScene(state.scene);
+          state.routes = window.LiveSchematicScene.routes(state.scene);
+          draw();
         }
         return;
       }
-      if (drag.item.x === drag.originX && drag.item.y === drag.originY) return;
-      api.postMessage({ type: 'move', key: drag.item.key, x: drag.item.x, y: drag.item.y });
+      if (!drag.origins.some((origin) => origin.item.x !== origin.x || origin.item.y !== origin.y)) return;
+      const grown = [];
+      for (const block of state.scene.logicBlocks ?? []) {
+        const before = drag.blocksBefore.get(block.key);
+        if (before && (block.frame.width > before.frameWidth || block.frame.height > before.frameHeight)) grown.push(block.id);
+      }
+      if (grown.length) {
+        window.LiveSchematicScene.resolveOverlaps(state.scene, { blocks: grown });
+        state.routes = window.LiveSchematicScene.routes(state.scene);
+        draw();
+      }
+      mergeLayoutUpdates({
+        nodes: changedNodes(drag.nodesBefore),
+        logicBlocks: changedEntries(drag.blocksBefore, drag.storedIds),
+      });
       write($('status'), state.layout.foreign ? 'Moved on screen only: the stored layout document is read only.' : 'Saving position…');
     };
     root.addEventListener('pointerdown', (event) => {
       if (!state.scene || event.button !== 0) return;
       suppressClick = false;
+      if (collapseOf(event.target)) return;
       const target = targetOf(event.target);
-      if (!target || (target.kind !== 'symbol' && target.kind !== 'row')) return;
-      const item = target.kind === 'symbol'
-        ? state.scene.symbols.find((candidate) => candidate.key === target.key)
-        : state.scene.rows.find((candidate) => candidate.key === target.key);
-      if (!item) return;
-      pressed = { item, kind: target.kind, x: event.clientX, y: event.clientY, originX: item.x, originY: item.y, pointerId: event.pointerId, moved: false };
+      if (!target || (target.kind !== 'symbol' && target.kind !== 'row' && target.kind !== 'logicBlock')) return;
+      pressed = captureDrag(target, event);
     });
     root.addEventListener('pointermove', (event) => {
       if (!pressed) return;
@@ -515,24 +1007,45 @@
           try { canvas.setPointerCapture(pressed.pointerId); } catch (error) { /* the buttons check below still ends the drag */ }
         }
       }
-      const item = pressed.item;
-      const x = snap(pressed.originX + dx);
-      const y = snap(pressed.originY + dy);
-      if (item.x === x && item.y === y) return;
-      item.x = x;
-      item.y = y;
-      redraw(item);
+      const stepX = Math.round(dx / GRID) * GRID;
+      const stepY = Math.round(dy / GRID) * GRID;
+      let changed = false;
+      for (const origin of pressed.origins) {
+        const x = origin.x + stepX;
+        const y = origin.y + stepY;
+        if (origin.item.x !== x || origin.item.y !== y) {
+          origin.item.x = x;
+          origin.item.y = y;
+          changed = true;
+        }
+      }
+      if (!changed) return;
+      window.LiveSchematicScene.syncScene(state.scene);
+      state.routes = window.LiveSchematicScene.routes(state.scene);
+      draw();
     });
     root.addEventListener('pointerup', () => release(true));
     root.addEventListener('pointercancel', () => release(false));
     root.addEventListener('lostpointercapture', () => release(false));
     root.addEventListener('click', (event) => {
-      if (inInspector(event.target)) return;
+      if (!inCanvas(event.target)) return;
       if (suppressClick) {
         suppressClick = false;
         return;
       }
+      const collapse = collapseOf(event.target);
+      if (collapse) {
+        toggleCollapse(collapse.getAttribute('data-collapse'));
+        return;
+      }
       const target = targetOf(event.target);
+      const modified = Boolean(event.ctrlKey || event.metaKey);
+      if (modified) {
+        if (!target || (target.kind !== 'symbol' && target.kind !== 'logicBlock')) return;
+        lastClick = { target, x: event.clientX, y: event.clientY, time: Date.now(), stamp: event.timeStamp };
+        toggleTarget(target);
+        return;
+      }
       lastClick = target ? { target, x: event.clientX, y: event.clientY, time: Date.now(), stamp: event.timeStamp } : null;
       select(target);
     });
@@ -540,6 +1053,8 @@
       if (!state.scene || suppressDouble) return;
       if (event.button !== undefined && event.button !== null && event.button !== 0) return;
       if (pressed && pressed.moved) return;
+      if (!inCanvas(event.target) && !inInspector(event.target)) return;
+      if (collapseOf(event.target)) return;
       const target = inInspector(event.target) ? null : targetOf(event.target);
       const message = sourceMessageOf(target || recentTarget(event));
       if (message) {
@@ -553,6 +1068,7 @@
         return;
       }
       if (event.key !== 'Enter' && event.key !== ' ') return;
+      if (collapseOf(event.target)) return;
       const target = targetOf(event.target);
       if (target) {
         event.preventDefault();
@@ -560,7 +1076,20 @@
       }
     });
     $('inspect-source').addEventListener('click', () => {
-      const message = sourceMessageOf(state.selection);
+      if (state.selection.length !== 1) return;
+      const message = sourceMessageOf(state.selection[0]);
+      if (message) api.postMessage(message);
+    });
+    $('group-selection').addEventListener('click', () => {
+      const message = groupMessage();
+      if (message) api.postMessage(message);
+    });
+    $('rename-block').addEventListener('click', () => {
+      const message = renameMessage();
+      if (message) api.postMessage(message);
+    });
+    $('remove-members').addEventListener('click', () => {
+      const message = removeMessage();
       if (message) api.postMessage(message);
     });
     $('refresh').addEventListener('click', () => api.postMessage({ type: 'refresh' }));
@@ -576,6 +1105,7 @@
         write($('status'), message.text || 'Loading…');
       }
     });
+    updateButtons();
     api.postMessage({ type: 'ready' });
   }
 

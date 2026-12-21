@@ -17,6 +17,7 @@ const { createClient } = require('./backend');
 const { createHost } = require('./process');
 const { bounds, variantLabel } = require('./request');
 const { PreviewModel } = require('./preview');
+const { withLayout } = require('./layout');
 const { documentFor, nonce } = require('./webview');
 
 const VIEW_TYPE = 'liveSchematic.preview';
@@ -186,15 +187,99 @@ function handleMessage(model, message) {
       // rescan the project before reloading this panel's graph.
       reload(model, { reloadProject: true });
       break;
+    case 'layout': {
+      const updates = layoutUpdates(message);
+      if (updates) model.saveLayout(updates);
+      break;
+    }
     case 'move':
       if (typeof message.key !== 'string' || !Number.isFinite(message.x) || !Number.isFinite(message.y)) return;
-      model.savePosition(message.key, message.x, message.y);
+      {
+        const updates = layoutUpdates({ nodes: { [message.key]: { x: message.x, y: message.y } } });
+        if (updates) model.saveLayout(updates);
+      }
+      break;
+    case 'group':
+      createLogicBlock(model, message);
+      break;
+    case 'rename':
+      renameLogicBlock(model, message);
+      break;
+    case 'remove-members':
+      removeLogicBlockMembers(model, message);
       break;
     case 'source':
       revealSource(model, message);
       break;
     default:
       break;
+  }
+}
+
+// The shape the layout layer accepts: a layout message with unknown or
+// malformed entries is ignored rather than sent to the backend.
+function layoutUpdates(message) {
+  const updates = {};
+  if (message.nodes !== undefined) updates.nodes = message.nodes;
+  if (message.logicBlocks !== undefined) updates.logicBlocks = message.logicBlocks;
+  if (!('nodes' in updates) && !('logicBlocks' in updates)) return null;
+  try {
+    withLayout({}, updates);
+    return updates;
+  } catch {
+    return null;
+  }
+}
+
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function membersOf(value) {
+  if (!Array.isArray(value) || !value.every((member) => isObject(member) && typeof member.kind === 'string' && typeof member.name === 'string')) return null;
+  return value.map(({ kind, name }) => ({ kind, name }));
+}
+
+async function createLogicBlock(model, message) {
+  if (message.parent !== null && !Number.isInteger(message.parent)) return;
+  const members = membersOf(message.members);
+  if (!members) return;
+  try {
+    const name = await vscode.window.showInputBox({
+      title: 'Live Schematic: new logic block',
+      prompt: 'Logic block name',
+      validateInput: (text) => (text.trim() ? undefined : 'Enter a logic block name.'),
+    });
+    if (name === undefined) return;
+    await model.createLogicBlock({ name, parent: message.parent, members });
+  } catch (error) {
+    vscode.window.showErrorMessage(error.message);
+  }
+}
+
+async function renameLogicBlock(model, message) {
+  if (!Number.isInteger(message.id) || typeof message.current !== 'string') return;
+  try {
+    const name = await vscode.window.showInputBox({
+      title: 'Live Schematic: rename logic block',
+      prompt: 'New logic block name',
+      value: message.current,
+      validateInput: (text) => (text.trim() ? undefined : 'Enter a logic block name.'),
+    });
+    if (name === undefined) return;
+    await model.renameLogicBlock(message.id, name);
+  } catch (error) {
+    vscode.window.showErrorMessage(error.message);
+  }
+}
+
+async function removeLogicBlockMembers(model, message) {
+  if (!Number.isInteger(message.owner)) return;
+  const members = membersOf(message.members);
+  if (!members) return;
+  if (message.box !== undefined && (!isObject(message.box) || !Number.isFinite(message.box.x) || !Number.isFinite(message.box.y))) return;
+  try {
+    await model.removeLogicBlockMembers({ owner: message.owner, members, box: message.box });
+  } catch (error) {
+    vscode.window.showErrorMessage(error.message);
   }
 }
 

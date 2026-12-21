@@ -140,6 +140,11 @@ function createClient(options = {}) {
     getLayout: (module, parameters = {}, signal) => request(module, '/layout', { parameters, signal }),
     // The document is opaque: it is sent and stored verbatim.
     putLayout: (module, parameters, document, signal) => request(module, '/layout', { parameters, method: 'PUT', body: document, signal }),
+    getLogicBlocks: (module, parameters = {}, signal) => request(module, '/logic-blocks', { parameters, signal }),
+    createLogicBlock: (module, parameters, block, signal) => request(module, '/logic-blocks', { parameters, method: 'POST', body: block, signal }),
+    updateLogicBlock: (module, block, parameters, changes, signal) => request(module, `/logic-blocks/${segment(block)}`, { parameters, method: 'PATCH', body: changes, signal }),
+    deleteLogicBlock: (module, block, parameters = {}, signal) => request(module, `/logic-blocks/${segment(block)}`, { parameters, method: 'DELETE', signal }),
+    putLogicBlockMembers: (module, block, parameters, body, signal) => request(module, `/logic-blocks/${segment(block)}/members`, { parameters, method: 'PUT', body, signal }),
     getSource: (module, parameters = {}, signal) => request(module, '/source', { parameters, signal }),
     getInstanceSource: (module, instance, parameters = {}, signal) => request(module, `/instances/${segment(instance)}/source`, { parameters, signal }),
     getPortSource: (module, port, parameters = {}, signal) => request(module, `/ports/${segment(port)}/source`, { parameters, signal }),

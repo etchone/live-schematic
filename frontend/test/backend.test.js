@@ -244,3 +244,88 @@ test('errors: source requests forward the signal and report a superseded request
     await assert.rejects(request(backend, controller.signal), /Request superseded/);
   }
 });
+
+test('logic block endpoints: GET/POST/PATCH/DELETE/PUT members carry variants, encoded ids and bodies', async () => {
+  const { backend, calls } = client({ default: { status: 200, body: { ok: true } } });
+  const members = { members: [{ kind: 'instance', name: 'u' }, { kind: 'block', name: 'b' }] };
+  const created = { name: 'front', parent: 7, members: members.members };
+  const changes = { name: 'renamed' };
+
+  assert.deepEqual(await backend.getLogicBlocks('mod[0]', { W: '4' }), { ok: true });
+  assert.equal(calls.at(-1).url, 'http://127.0.0.1:8080/api/modules/mod%5B0%5D/logic-blocks?W=4');
+  assert.equal(calls.at(-1).method, 'GET');
+  assert.equal(calls.at(-1).headers.accept, 'application/json');
+  assert.equal(calls.at(-1).headers['content-type'], undefined);
+  assert.equal(calls.at(-1).body, undefined);
+
+  assert.deepEqual(await backend.createLogicBlock('mod[0]', { W: '4' }, created), { ok: true });
+  assert.equal(calls.at(-1).url, 'http://127.0.0.1:8080/api/modules/mod%5B0%5D/logic-blocks?W=4');
+  assert.equal(calls.at(-1).method, 'POST');
+  assert.equal(calls.at(-1).headers['content-type'], 'application/json');
+  assert.deepEqual(JSON.parse(calls.at(-1).body), created);
+
+  assert.deepEqual(await backend.updateLogicBlock('top', 'g[0]/x y', { N: 'a b' }, changes), { ok: true });
+  assert.equal(calls.at(-1).url, 'http://127.0.0.1:8080/api/modules/top/logic-blocks/g%5B0%5D%2Fx%20y?N=a+b');
+  assert.equal(calls.at(-1).method, 'PATCH');
+  assert.equal(calls.at(-1).headers['content-type'], 'application/json');
+  assert.deepEqual(JSON.parse(calls.at(-1).body), changes);
+
+  assert.deepEqual(await backend.putLogicBlockMembers('top', '7', { W: '4' }, members), { ok: true });
+  assert.equal(calls.at(-1).url, 'http://127.0.0.1:8080/api/modules/top/logic-blocks/7/members?W=4');
+  assert.equal(calls.at(-1).method, 'PUT');
+  assert.equal(calls.at(-1).headers['content-type'], 'application/json');
+  assert.deepEqual(JSON.parse(calls.at(-1).body), members);
+
+  assert.deepEqual(await backend.deleteLogicBlock('top', '7', { W: '4' }), { ok: true });
+  assert.equal(calls.at(-1).url, 'http://127.0.0.1:8080/api/modules/top/logic-blocks/7?W=4');
+  assert.equal(calls.at(-1).method, 'DELETE');
+  assert.equal(calls.at(-1).headers['content-type'], undefined);
+  assert.equal(calls.at(-1).body, undefined);
+});
+
+test('logic block endpoints without parameters have no query string', async () => {
+  const { backend, calls } = client({ default: { status: 200, body: {} } });
+  const cases = [
+    ['getLogicBlocks', ['leaf'], '/api/modules/leaf/logic-blocks'],
+    ['getLogicBlocks', ['leaf', {}], '/api/modules/leaf/logic-blocks'],
+    ['createLogicBlock', ['leaf', undefined, { name: 'x', parent: null, members: [] }], '/api/modules/leaf/logic-blocks'],
+    ['updateLogicBlock', ['leaf', 7, undefined, { name: 'y' }], '/api/modules/leaf/logic-blocks/7'],
+    ['putLogicBlockMembers', ['leaf', 7, undefined, { members: [] }], '/api/modules/leaf/logic-blocks/7/members'],
+    ['deleteLogicBlock', ['leaf', 7, undefined], '/api/modules/leaf/logic-blocks/7'],
+    ['deleteLogicBlock', ['leaf', 7, {}], '/api/modules/leaf/logic-blocks/7'],
+  ];
+  for (const [method, args, suffix] of cases) {
+    await backend[method](...args);
+    assert.equal(calls.at(-1).url, `http://127.0.0.1:8080${suffix}`, `${method} has no query without parameters`);
+  }
+  assert.equal(calls.length, cases.length);
+});
+
+test('logic block endpoint errors carry status, encoded URL and diagnostic', async () => {
+  const cases = [
+    ['createLogicBlock', ['top', { W: '4' }, { name: 'x', parent: null, members: [] }], 409, { error: 'logic block already exists' }, /answered HTTP 409: logic block already exists/, '/api/modules/top/logic-blocks?W=4'],
+    ['getLogicBlocks', ['top', { W: '4' }], 500, { error: 'database is locked' }, /failed \(HTTP 500\): database is locked/, '/api/modules/top/logic-blocks?W=4'],
+    ['updateLogicBlock', ['top', '7', { W: '4' }, { name: 'x' }], 400, { error: 'bad name' }, /rejected the request: bad name/, '/api/modules/top/logic-blocks/7?W=4'],
+    ['putLogicBlockMembers', ['top', '7', {}, { members: [] }], 422, { error: 'unknown member' }, /could not analyse "top": unknown member/, '/api/modules/top/logic-blocks/7/members'],
+    ['deleteLogicBlock', ['top', '7', {}], 404, { error: 'logic block not found: 7' }, /Module "top" was not found in this backend\./, '/api/modules/top/logic-blocks/7'],
+  ];
+  for (const [method, args, status, body, pattern, suffix] of cases) {
+    const { backend } = client({ default: { status, body } });
+    await assert.rejects(backend[method](...args), (error) => {
+      assert.equal(error.name, 'BackendError');
+      assert.equal(error.status, status);
+      assert.equal(error.url, `http://127.0.0.1:8080${suffix}`);
+      assert.match(error.message, pattern);
+      return true;
+    }, method);
+  }
+});
+
+test('logic block endpoint bodies are sent null and variant values are not rewritten', async () => {
+  const { backend, calls } = client({ default: { status: 200, body: { status: 'ok' } } });
+  await backend.putLogicBlockMembers('top', '7', { P: 'a b&c=d' }, { members: [] });
+  assert.equal(calls.at(-1).url, 'http://127.0.0.1:8080/api/modules/top/logic-blocks/7/members?P=a+b%26c%3Dd');
+  assert.deepEqual(JSON.parse(calls.at(-1).body), { members: [] });
+  await backend.createLogicBlock('top', {}, null);
+  assert.equal(calls.at(-1).body, 'null');
+});

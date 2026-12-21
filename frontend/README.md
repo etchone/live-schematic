@@ -83,11 +83,31 @@ no network calls.
    take effect without restarting the backend. Drags snap to the drawing grid,
    the eight-square outline shows the selection, and starting a drag never
    opens the inspector or selects text.
-5. Double-click a port row, instance, function block or wire, or select it and
+5. Ctrl/Cmd-click instances, function blocks and logic blocks to add or remove
+   them from a multi-selection, then drag any selected one to move them all by
+   the same grid step. Ports and wires stay single-select; Ctrl/Cmd-clicking a
+   port, wire or empty canvas leaves the selection unchanged.
+6. Use the header buttons to group the selection, rename a logic block, or
+   remove selected members from their current logic block. Grouping is enabled
+   only when every selected object belongs to the same logic block or none
+   does; a single object can be grouped. Logic blocks are nested, belong to
+   one module variant, and an object belongs to at most one logic block. Empty
+   logic blocks stay visible as titled placeholders.
+7. A logic block draws an expanded frame around its members or a collapsed
+   card with boundary pins derived from the nets that cross its outline. The
+   frame's collapse button toggles between the two; the state and card
+   position are saved in the layout document. Dragging a logic block moves its
+   whole subtree; dragging a collapsed card also moves its hidden members. If
+   a frame grows and overlaps a sibling, the sibling (including top-level port
+   rows) shifts along y on the grid, recursively through enclosing blocks, and
+   the adjusted coordinates are saved. Shrinking never compacts anything, and
+   a plain drag never triggers overlap avoidance.
+8. Double-click a port row, instance, function block or wire, or select it and
    press **Go to source** in the inspector (or run
    **Live Schematic: Go to Source**), to jump to its RTL declaration or to one
    instance's line. A missing source location is reported as a warning and does
-   not open a document.
+   not open a document. Double-clicking a logic block itself does nothing
+   because it has no RTL source.
 
 ## Behaviour worth knowing
 
@@ -123,6 +143,16 @@ no network calls.
 - **The inspector overlays the canvas.** Selecting an object opens it on the
   right without resizing or moving the drawing. Dragging leaves the selection
   and inspector unchanged, and text selection is disabled over the canvas.
+- **Logic block edits are REST writes.** Creating, renaming and removing
+  members call the backend REST endpoints; the graph is reloaded afterwards.
+  Deleting a logic block, a context menu and adding members to an existing
+  sibling logic block are not part of this first version.
+- **Logic block layout lives in the same document.** `logicBlocks` is keyed by
+  the logic block's stable integer id, so it survives renames, reparses and
+  restarts. Expanded frames are derived from member coordinates; only the
+  collapsed card position and collapse state are stored. A foreign read-only
+  document still allows REST logic block edits but never receives layout
+  writes; local folds and moves last only for that view.
 
 ## Layout document
 
@@ -130,13 +160,17 @@ no network calls.
 {
   "liveSchematic.preview": {
     "version": 1,
-    "nodes": { "instance:u": { "x": 40, "y": 80 }, "block:always@1": { "x": 240, "y": 80 } }
+    "nodes": { "instance:u": { "x": 40, "y": 80 }, "block:always@1": { "x": 240, "y": 80 } },
+    "logicBlocks": { "12": { "collapsed": false, "x": 40, "y": 80 } }
   }
 }
 ```
 
 Node keys are `instance:<name>`, `block:<name>` and `port:<name>`; a duplicate
-name gets `#1`, `#2`. Entries for objects that no longer exist are left in place.
+name gets `#1`, `#2`. Logic block ids are decimal strings; their entries hold
+`collapsed` and a snapped `x`/`y` for the collapsed card or empty placeholder.
+All points snap to the `4+8n` grid. Entries for objects that no longer exist
+are left in place.
 
 ## Backend API used
 
@@ -150,6 +184,11 @@ name gets `#1`, `#2`. Entries for objects that no longer exist are left in place
 | `GET /api/modules/<module>/ports/<name>/source[?P=V]` | One port declaration's range. |
 | `GET /api/modules/<module>/nets/<name>/source[?P=V]` | One net declaration's range. |
 | `GET /api/modules/<module>/blocks/<name>/source[?P=V]` | One function block's range. |
+| `GET /api/modules/<module>/logic-blocks[?P=V]` | Logic blocks and member attribution. |
+| `POST /api/modules/<module>/logic-blocks[?P=V]` | Create a logic block (`name`, optional `parent` and `members`). |
+| `PATCH /api/modules/<module>/logic-blocks/<id>[?P=V]` | Rename or change the parent of a logic block. |
+| `DELETE /api/modules/<module>/logic-blocks/<id>[?P=V]` | Delete a logic block, promoting its members. |
+| `PUT /api/modules/<module>/logic-blocks/<id>/members[?P=V]` | Replace the direct member set. |
 
 The extension reads the base URL from the process it hosts; hierarchical
 instance names are one encoded path segment, so `g[0].u` never changes the

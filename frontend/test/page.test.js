@@ -127,7 +127,7 @@ test('the page loads and asks the host for the first render', () => {
 test('the generated document carries the scripts, styles and CSP the page needs', () => {
   const { document } = page();
   assert.match(document.html, /<svg id="diagram"/);
-  for (const id of ['title', 'variant', 'layout-state', 'refresh', 'notice', 'error', 'error-message', 'error-url', 'retry', 'main', 'canvas-wrap', 'inspector', 'status']) {
+  for (const id of ['title', 'variant', 'layout-state', 'group-selection', 'rename-block', 'remove-members', 'refresh', 'notice', 'error', 'error-message', 'error-url', 'retry', 'main', 'canvas-wrap', 'inspector', 'status']) {
     assert.match(document.html, new RegExp(`id="${id}"`), `#${id} is part of the page`);
   }
   assert.doesNotMatch(document.html, /id="legend"/, 'the page has no legend element');
@@ -432,7 +432,7 @@ test('keyboard Enter and Space select an object and open the inspector without a
   assert.equal(sourceMessages(app).length, 0, 'keyboard selection sends no source message');
 });
 
-test('dragging a symbol snaps it to the grid and posts one move', () => {
+test('dragging a symbol snaps it to the grid and posts one layout update', () => {
   const { page: app } = page();
   render(app, fixture('top'), { targets: [fixture('leaf')] });
   const diagram = app.$('diagram');
@@ -448,25 +448,27 @@ test('dragging a symbol snaps it to the grid and posts one move', () => {
   app.pointer('pointermove', body, { clientX: 143, clientY: 137 });
   assert.deepEqual(captured, [1], 'crossing the drag threshold captures the pointer');
   app.pointer('pointerup', body, { pointerId: 1 });
-  const moves = app.posted.filter((message) => message.type === 'move');
-  assert.equal(moves.length, 1);
-  assert.equal(moves[0].key, 'instance:u_named');
-  assert.ok(onPhase(moves[0].x), 'snapped to 4+8n in x');
-  assert.ok(onPhase(moves[0].y), 'snapped to 4+8n in y');
-  assert.equal(moves[0].x, before.x + 40, 'the 43 px drag snaps down to 5 grid steps');
-  assert.equal(moves[0].y, before.y + 40, 'the 37 px drag snaps up to 5 grid steps');
-  assert.notEqual(moves[0].x, before.x);
+  const updates = app.posted.filter((message) => message.type === 'layout');
+  assert.equal(updates.length, 1);
+  assert.deepEqual(Object.keys(updates[0].nodes ?? {}), ['instance:u_named']);
+  assert.equal(updates[0].logicBlocks, undefined, 'a symbol drag carries no logic block entry');
+  const point = updates[0].nodes['instance:u_named'];
+  assert.ok(onPhase(point.x), 'snapped to 4+8n in x');
+  assert.ok(onPhase(point.y), 'snapped to 4+8n in y');
+  assert.equal(point.x, before.x + 40, 'the 43 px drag snaps down to 5 grid steps');
+  assert.equal(point.y, before.y + 40, 'the 37 px drag snaps up to 5 grid steps');
+  assert.notEqual(point.x, before.x);
   assert.deepEqual(captured, [1], 'the canvas captures the pointer so an outside pointerup returns');
   assert.deepEqual(released, [1], 'the end of the drag releases the capture');
   const after = byAttribute(diagram, 'data-key', 'instance:u_named')[0].getAttribute('transform');
-  assert.equal(after, `translate(${moves[0].x} ${moves[0].y})`, 'the box moved with the saved point');
-  // A click that does not move never posts a move.
+  assert.equal(after, `translate(${point.x} ${point.y})`, 'the box moved with the saved point');
+  // A click that does not move never posts a layout update.
   const refreshed = page();
   render(refreshed.page, fixture('top'), { targets: [fixture('leaf')] });
   const box = all(byAttribute(refreshed.page.$('diagram'), 'data-key', 'instance:u_named')[0]).find((element) => element.getAttribute('class') === 'body');
   refreshed.page.pointer('pointerdown', box, { clientX: 10, clientY: 10 });
   refreshed.page.pointer('pointerup', box);
-  assert.equal(refreshed.page.posted.filter((message) => message.type === 'move').length, 0);
+  assert.equal(refreshed.page.posted.filter((message) => message.type === 'layout').length, 0);
 });
 
 test('dragging a symbol never selects it or opens the inspector', () => {
@@ -487,7 +489,7 @@ test('dragging a symbol never selects it or opens the inspector', () => {
   assert.equal(app.$('main').getAttribute('data-inspector'), 'closed');
   assert.equal(hasClass(diagram, 'selected').length, 0, 'the dragged symbol is not selected');
   app.pointer('pointerup', body, { pointerId: 1 });
-  assert.equal(app.posted.filter((message) => message.type === 'move').length, 1);
+  assert.equal(app.posted.filter((message) => message.type === 'layout').length, 1);
   assert.equal(app.$('inspector').hidden, true, 'dropping the drag does not open the inspector');
   assert.equal(app.$('main').getAttribute('data-inspector'), 'closed');
   assert.equal(hasClass(diagram, 'selected').length, 0, 'the symbol stays unselected after the drag');
@@ -613,7 +615,7 @@ test('an inspector click keeps the selection and a double-click over it still so
   assert.deepEqual(sourceMessages(app), [], 'a double-click at different coordinates posts no source');
 });
 
-test('dragging a port row snaps it to 4+8n and posts one move', () => {
+test('dragging a port row snaps it to 4+8n and posts one layout update', () => {
   const { page: app } = page();
   const graph = fixture('top');
   const targets = [fixture('leaf')];
@@ -632,19 +634,20 @@ test('dragging a port row snaps it to 4+8n and posts one move', () => {
   app.pointer('pointermove', body, { clientX: 143, clientY: 137 });
   assert.deepEqual(captured, [2], 'crossing the drag threshold captures the pointer');
   app.pointer('pointerup', body, { pointerId: 2 });
-  const moves = app.posted.filter((message) => message.type === 'move');
-  assert.equal(moves.length, 1);
-  assert.equal(moves[0].key, row.key);
-  assert.ok(onPhase(moves[0].x), 'the row x snaps to 4+8n');
-  assert.ok(onPhase(moves[0].y), 'the row y snaps to 4+8n');
-  assert.equal(moves[0].x, row.x + 40);
-  assert.equal(moves[0].y, row.y + 40);
+  const updates = app.posted.filter((message) => message.type === 'layout');
+  assert.equal(updates.length, 1);
+  assert.deepEqual(Object.keys(updates[0].nodes ?? {}), [row.key]);
+  const point = updates[0].nodes[row.key];
+  assert.ok(onPhase(point.x), 'the row x snaps to 4+8n');
+  assert.ok(onPhase(point.y), 'the row y snaps to 4+8n');
+  assert.equal(point.x, row.x + 40);
+  assert.equal(point.y, row.y + 40);
   assert.deepEqual(captured, [2]);
   assert.deepEqual(released, [2]);
-  assert.equal(byAttribute(diagram, 'data-key', row.key)[0].getAttribute('transform'), `translate(${moves[0].x} ${moves[0].y})`);
+  assert.equal(byAttribute(diagram, 'data-key', row.key)[0].getAttribute('transform'), `translate(${point.x} ${point.y})`);
 });
 
-test('a drag that snaps back to its origin does not post a move', () => {
+test('a drag that snaps back to its origin does not post a layout update', () => {
   const { page: app } = page();
   render(app, fixture('top'), { targets: [fixture('leaf')] });
   const symbol = byAttribute(app.$('diagram'), 'data-key', 'instance:u_named')[0];
@@ -655,7 +658,7 @@ test('a drag that snaps back to its origin does not post a move', () => {
   // origin's 4+8n cell, so the pointerup has nothing new to save.
   app.pointer('pointermove', body, { clientX: 103, clientY: 103, pointerId: 5, buttons: 1 });
   app.pointer('pointerup', body, { pointerId: 5 });
-  assert.equal(app.posted.filter((message) => message.type === 'move').length, 0);
+  assert.equal(app.posted.filter((message) => message.type === 'layout').length, 0);
   assert.equal(byAttribute(app.$('diagram'), 'data-key', 'instance:u_named')[0].getAttribute('transform'), original);
 });
 
@@ -680,7 +683,7 @@ test('a drag whose pointerup was lost stops moving and never saves', () => {
   app.pointer('pointermove', body, { clientX: 420, clientY: 420, pointerId: 7, buttons: 0 });
   app.pointer('pointermove', body, { clientX: 500, clientY: 500, pointerId: 7, buttons: 1 });
   app.pointer('pointerup', body, { pointerId: 7 });
-  assert.equal(app.posted.filter((message) => message.type === 'move').length, 0, 'a cancelled drag is not saved');
+  assert.equal(app.posted.filter((message) => message.type === 'layout').length, 0, 'a cancelled drag is not saved');
   assert.equal(byAttribute(diagram, 'data-key', 'instance:u_named')[0].getAttribute('transform'), original, 'the box is back at its saved position');
   assert.deepEqual(released, [7], 'cancelling releases the pointer capture');
 });
@@ -699,7 +702,7 @@ test('pointercancel and a lost capture discard the drag instead of saving it', (
     assert.notEqual(byAttribute(diagram, 'data-key', 'instance:u_named')[0].getAttribute('transform'), original);
     app.pointer(type, type === 'lostpointercapture' ? diagram : body, { pointerId: 3 });
     app.pointer('pointerup', body, { pointerId: 3 });
-    assert.equal(app.posted.filter((message) => message.type === 'move').length, 0, `${type} does not save`);
+    assert.equal(app.posted.filter((message) => message.type === 'layout').length, 0, `${type} does not save`);
     assert.equal(byAttribute(diagram, 'data-key', 'instance:u_named')[0].getAttribute('transform'), original, `${type} restores the saved point`);
   }
 });
@@ -793,7 +796,7 @@ test('interaction before the first render is ignored, not a crash', () => {
   app.pointer('pointermove', app.$('diagram'), { clientX: 2, clientY: 2 });
   app.pointer('pointerup', app.$('diagram'));
   app.click(app.$('diagram'));
-  assert.equal(app.posted.filter((message) => message.type === 'move').length, 0);
+  assert.equal(app.posted.filter((message) => message.type === 'layout').length, 0);
   assert.equal(app.$('inspector').hidden, true);
   // Retry and Refresh are always wired to the host.
   app.$('retry').dispatch('click');
@@ -853,17 +856,19 @@ test('the page draws buildLayout\'s scene and a drag reroutes only the moved ite
   app.pointer('pointerdown', body, { clientX: 100, clientY: 100, pointerId: 1 });
   app.pointer('pointermove', body, { clientX: 143, clientY: 137 });
   app.pointer('pointerup', body, { pointerId: 1 });
-  const moves = app.posted.filter((message) => message.type === 'move');
-  assert.equal(moves.length, 1, 'one move is posted for the drag');
-  assert.equal(moves[0].key, target.key);
+  const updates = app.posted.filter((message) => message.type === 'layout');
+  assert.equal(updates.length, 1, 'one layout update is posted for the drag');
+  assert.deepEqual(Object.keys(updates[0].nodes ?? {}), [target.key], 'only the dragged item is saved');
+  const point = updates[0].nodes[target.key];
+  assert.ok(onPhase(point.x) && onPhase(point.y), 'the dragged point is on 4+8n');
 
   const dragged = app.scene.buildLayout(graph, { fixed: nodes });
   const item = target.key.startsWith('port:')
     ? dragged.scene.rows.find((row) => row.key === target.key)
     : dragged.scene.symbols.find((symbol) => symbol.key === target.key);
   assert.ok(item, `${target.key} exists in the dragged scene`);
-  item.x = moves[0].x;
-  item.y = moves[0].y;
+  item.x = point.x;
+  item.y = point.y;
   const draggedRoutes = app.scene.routes(dragged.scene);
   for (const symbol of dragged.scene.symbols) {
     assert.equal(transformOf(symbol.key), `translate(${symbol.x} ${symbol.y})`, `${symbol.key} is at the dragged scene point`);
@@ -1246,7 +1251,7 @@ test('dragging, selecting and other interactions do not post a source message', 
   app.pointer('pointerdown', body, { clientX: 100, clientY: 100, pointerId: 1 });
   app.pointer('pointermove', body, { clientX: 143, clientY: 137 });
   app.pointer('pointerup', body, { pointerId: 1 });
-  assert.equal(app.posted.filter((message) => message.type === 'move').length, 1);
+  assert.equal(app.posted.filter((message) => message.type === 'layout').length, 1);
   assert.equal(sourceMessages(app).length, 0, 'a drag only moves');
   const freshBody = all(byAttribute(diagram, 'data-key', 'instance:u_named')[0])
     .find((element) => element.getAttribute('class') === 'body');

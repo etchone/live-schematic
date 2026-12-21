@@ -201,6 +201,7 @@ function loadDocument(html) {
     }
     element.setAttribute('id', id);
     element.hidden = /\bhidden\b/.test(attributes);
+    element.disabled = /\bdisabled\b/.test(attributes);
     document.body.appendChild(element);
   }
   // The nested <code> of the error URL, which the page writes to by id.

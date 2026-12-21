@@ -15,11 +15,12 @@
 // failed read can never be mistaken for "no document": a failed graph read is
 // an error and nothing is ever written over an unread document.
 //
-// Moves are saved through one queue per preview: each save re-reads the latest
-// document, records its point and writes the whole document back, so two
-// drags in a row cannot overwrite each other out of order.
+// Layout and logic block changes are saved through one queue per preview:
+// each layout save re-reads the latest document, merges its entries and writes
+// the whole document back, so two changes in a row cannot overwrite each other
+// out of order.
 
-const { readLayout, withPoint } = require('./layout');
+const { readLayout, withLayout } = require('./layout');
 const { variantKey } = require('../media/scene');
 
 // One graph read answered with JSON but not with this module: the backend's
@@ -27,7 +28,7 @@ const { variantKey } = require('../media/scene');
 function checkGraph(graph, module) {
   if (!graph || typeof graph !== 'object' || Array.isArray(graph)) throw new Error(`The backend did not answer with a module graph for ${JSON.stringify(module)}.`);
   if (graph.name !== module) throw new Error(`The backend answered ${JSON.stringify(module)} with the graph of ${JSON.stringify(graph.name)}.`);
-  for (const field of ['ports', 'instances', 'nets', 'blocks', 'domains']) {
+  for (const field of ['ports', 'instances', 'nets', 'blocks', 'domains', 'logic_blocks']) {
     if (!Array.isArray(graph[field])) throw new Error(`The graph of ${JSON.stringify(module)} has no ${field} list.`);
   }
   return graph;
@@ -133,7 +134,7 @@ class PreviewModel {
         type: 'render',
         graph,
         targets,
-        layout: { nodes: this.layout.nodes, foreign: this.layout.foreign, reason: this.layout.reason },
+        layout: { nodes: this.layout.nodes, logicBlocks: this.layout.logicBlocks, foreign: this.layout.foreign, reason: this.layout.reason },
         notices,
       };
       this.onUpdate(this.last);
@@ -148,39 +149,102 @@ class PreviewModel {
     }
   }
 
-  // Records one dragged node. Queued: only one save runs at a time, and every
-  // save starts from the document the backend holds, so a burst of drags ends
-  // with every point stored.
-  savePosition(key, x, y) {
-    const save = async () => {
-      if (!this.request || this.layout.foreign) {
-        this.onStatus('Position not saved: the stored layout document is read-only.');
-        return { written: false };
-      }
-      const { module, parameters } = this.request;
-      try {
-        const stored = await this.client.getLayout(module, parameters);
-        const current = readLayout(stored);
-        if (current.foreign) {
-          // The stored document changed to one this preview cannot read since
-          // it loaded (another editor wrote it). It stays untouched.
-          this.layout = current;
-          this.onStatus(`Position not saved: ${current.reason}.`);
-          return { written: false };
-        }
-        const document = withPoint(current.document, key, x, y);
-        await this.client.putLayout(module, parameters, document);
-        this.layout = readLayout(document);
-        const point = this.layout.nodes[key];
-        this.onStatus(`Saved ${key} at ${point.x}, ${point.y}.`);
-        return { written: true };
-      } catch (error) {
-        this.onStatus(`Position not saved: ${error.message}`);
-        return { written: false };
-      }
-    };
-    this.queue = (this.queue ?? Promise.resolve()).then(save, save);
+  enqueue(work) {
+    this.queue = (this.queue ?? Promise.resolve()).then(work, work);
     return this.queue;
+  }
+
+  // Starts from the document the backend holds, merges the entries and writes
+  // the whole document back. The caller owns serialisation.
+  async persistLayout(updates) {
+    if (!this.request || this.layout.foreign) {
+      this.onStatus('Layout not saved: the stored layout document is read-only.');
+      return { written: false };
+    }
+    const { module, parameters } = this.request;
+    try {
+      const stored = await this.client.getLayout(module, parameters);
+      const current = readLayout(stored);
+      if (current.foreign) {
+        // The stored document changed to one this preview cannot read since
+        // it loaded (another editor wrote it). It stays untouched.
+        this.layout = current;
+        this.onStatus(`Layout not saved: ${current.reason}.`);
+        return { written: false };
+      }
+      const document = withLayout(current.document, updates);
+      await this.client.putLayout(module, parameters, document);
+      this.layout = readLayout(document);
+      this.onStatus('Layout saved.');
+      return { written: true };
+    } catch (error) {
+      this.onStatus(`Layout not saved: ${error.message}`);
+      return { written: false };
+    }
+  }
+
+  // Records moved nodes and moved/collapsed logic blocks. Queued: only one
+  // save runs at a time, and every save starts from the document the backend
+  // holds, so a burst of drags ends with every entry stored.
+  saveLayout(updates) {
+    return this.enqueue(() => this.persistLayout(updates));
+  }
+
+  savePosition(key, x, y) {
+    return this.saveLayout({ nodes: { [key]: { x, y } } });
+  }
+
+  createLogicBlock({ name, parent, members }) {
+    return this.enqueue(async () => {
+      if (!this.request) throw new Error('No preview is open.');
+      const { module, parameters } = this.request;
+      const block = await this.client.createLogicBlock(module, parameters, { name, parent: parent ?? null, members });
+      await this.reload();
+      return block ?? true;
+    });
+  }
+
+  renameLogicBlock(id, name) {
+    return this.enqueue(async () => {
+      if (!this.request) throw new Error('No preview is open.');
+      const { module, parameters } = this.request;
+      await this.client.updateLogicBlock(module, id, parameters, { name });
+      await this.reload();
+      return true;
+    });
+  }
+
+  removeLogicBlockMembers({ owner, members, box }) {
+    return this.enqueue(async () => {
+      if (!this.request) throw new Error('No preview is open.');
+      const { module, parameters } = this.request;
+      const answer = await this.client.getLogicBlocks(module, parameters);
+      const blocks = answer && Array.isArray(answer.logic_blocks) ? answer.logic_blocks : null;
+      if (!blocks) throw new Error('The backend did not answer with a logic block list.');
+      const block = blocks.find((candidate) => candidate && String(candidate.id) === String(owner));
+      if (!block) throw new Error(`Logic block ${owner} was not found.`);
+      const current = Array.isArray(block.members) ? block.members.map(({ kind, name }) => ({ kind, name })) : [];
+      for (const member of members) {
+        if (!current.some((candidate) => candidate.kind === member.kind && candidate.name === member.name)) {
+          throw new Error(`Logic block ${owner} has no member ${member.kind} ${JSON.stringify(member.name)}.`);
+        }
+      }
+      const remove = new Set(members.map(({ kind, name }) => `${kind}\u0000${name}`));
+      const remaining = current.filter((member) => !remove.has(`${member.kind}\u0000${member.name}`));
+      await this.client.putLogicBlockMembers(module, owner, parameters, { members: remaining });
+      let layoutFailure = null;
+      if (remaining.length === 0 && box !== undefined) {
+        const saved = await this.persistLayout({ logicBlocks: { [String(owner)]: { collapsed: false, x: box.x, y: box.y } } });
+        if (!saved.written) {
+          layoutFailure = this.layout.foreign
+            ? 'The logic block position was not saved: the stored layout document is read-only.'
+            : 'The logic block position was not saved.';
+        }
+      }
+      await this.reload();
+      if (layoutFailure) this.onStatus(layoutFailure);
+      return true;
+    });
   }
 }
 

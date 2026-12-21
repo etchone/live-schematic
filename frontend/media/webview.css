@@ -32,6 +32,8 @@ button {
 }
 button:hover { background: var(--vscode-button-secondaryHoverBackground); }
 button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+button:disabled { opacity: .5; cursor: default; }
+button:disabled:hover { background: var(--vscode-button-secondaryBackground); }
 
 #notice { padding: 6px 12px; border-bottom: 1px solid var(--border); color: var(--vscode-editorWarning-foreground); }
 #notice p { margin: 2px 0; }
@@ -84,6 +86,24 @@ svg .grid-major { fill: none; stroke: var(--vscode-editorIndentGuide-background1
 .row .label { fill: var(--vscode-editor-foreground); font-size: 11px; }
 .row:hover .body, .row.selected .body { stroke: var(--vscode-focusBorder); stroke-width: 1.8; }
 .symbol:focus, .row:focus { outline: none; }
+
+/* logic blocks: an expanded frame is a quiet dashed group box; a collapsed
+   block is a symbol-like card with its boundary pins */
+.logic-block .body { fill: var(--shape); stroke: var(--vscode-panel-border, currentColor); stroke-width: 1.2; }
+.logic-block.expanded .body {
+  fill: var(--vscode-editorWidget-background, transparent); fill-opacity: .35;
+  stroke-dasharray: 4 3;
+}
+.logic-block .title-band { fill: var(--vscode-sideBarSectionHeader-background, var(--shape)); }
+.logic-block .title { fill: var(--vscode-editor-foreground); font-size: 12.5px; font-weight: 600; }
+.logic-block .pin-label { fill: var(--vscode-editor-foreground); font-size: 10.5px; }
+.logic-block .port-dot { fill: var(--vscode-editor-background); stroke: var(--vscode-panel-border, currentColor); stroke-width: 1; }
+.logic-block .collapse-box { fill: var(--vscode-button-secondaryBackground); stroke: var(--vscode-panel-border, currentColor); stroke-width: 1; }
+.logic-block .collapse-sign { fill: var(--vscode-button-secondaryForeground); font-size: 12px; }
+.logic-block .collapse:hover .collapse-box { fill: var(--vscode-button-secondaryHoverBackground); }
+.logic-block:hover .body { stroke: var(--vscode-focusBorder); }
+.logic-block.selected .body { stroke: var(--vscode-focusBorder); stroke-width: 2; }
+.logic-block:focus { outline: none; }
 
 /* wires: orthogonal, arrow at the consumer, thicker for buses and fan-out */
 .wire .wire-line { fill: none; stroke: var(--vscode-editor-foreground); stroke-linejoin: round; opacity: .8; }

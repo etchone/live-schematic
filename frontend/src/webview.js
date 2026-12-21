@@ -46,6 +46,9 @@ function document(csp, style, scene, ui, options) {
   <h1 id="title">Live Schematic</h1>
   <span class="chip" id="variant" hidden></span>
   <span class="badge" id="layout-state" hidden></span>
+  <button id="group-selection" type="button" disabled title="Put the selected objects in a logic block">Group</button>
+  <button id="rename-block" type="button" disabled title="Rename the selected logic block">Rename</button>
+  <button id="remove-members" type="button" disabled title="Remove the selected objects from their logic block">Remove from block</button>
   <button id="refresh" type="button" title="Reload the graph and the stored layout from the backend">Refresh</button>
 </header>
 <section id="notice" hidden></section>

@@ -36,6 +36,18 @@ const widthOf = (value) => (typeof value === 'number' && Number.isFinite(value) 
 const snapPhase = (value) => PHASE + Math.round((value - PHASE) / GRID) * GRID;
 const phaseUp = (value) => PHASE + Math.ceil((value - PHASE) / GRID) * GRID;
 
+// Logic block frames: an expanded block is padded around its members and has
+// a title band above them. Every size below is a multiple of the grid and the
+// padding leaves a frame's top-left on the same 4+8n phase as a symbol.
+const FRAME_PAD = 8;
+const FRAME_TITLE = 24;
+const FRAME_TOP = FRAME_PAD + FRAME_TITLE;
+const EMPTY_BLOCK_WIDTH = SYMBOL_WIDTH;
+const EMPTY_BLOCK_HEIGHT = FRAME_TOP;
+const DEFAULT_BLOCK_X = PHASE + Math.ceil((MARGIN - PHASE) / GRID) * GRID;
+const DEFAULT_BLOCK_Y = DEFAULT_BLOCK_X;
+const sceneMeta = new WeakMap();
+
 // A value the frontend does not know would silently lose information (an
 // enable, a domain, a direction), so it is reported with its location and the
 // object is still drawn.
@@ -829,7 +841,7 @@ function buildScene(graph, options = {}) {
     if (wire.drivers.length || wire.consumers.length) wires.push(wire);
   }
 
-  return {
+  const built = {
     name: graph.name ?? null,
     parameters: graph.parameters ?? {},
     source: graph.source ?? null,
@@ -837,11 +849,609 @@ function buildScene(graph, options = {}) {
     rows,
     wires,
     problems,
-    logicBlocks: (graph.logic_blocks ?? []).map((block) => block.name),
+    logicBlocks: [],
+    allSymbols: symbols,
     pointOf: (symbol, pin) => ({ x: symbol.x + pin.dx, y: symbol.y + pin.dy }),
     width: rightmost + MARGIN,
     height: bottom + MARGIN,
   };
+  setupLogicBlocks(built, graph, options, nets, feedbackNets, symbols, rows);
+  return built;
+}
+
+// ---- logic blocks ----------------------------------------------------
+// A logic block is a named group of instances, function blocks and child
+// logic blocks. The graph owns the membership; the layout only stores whether
+// a block is collapsed and the card/placeholder position of a collapsed or
+// empty block. Every block keeps its recursive member symbols, a frame that
+// encloses them and, while collapsed, the boundary pins of the nets crossing
+// its outline.
+
+function setupLogicBlocks(scene, graph, options, nets, feedbackNets, allSymbols, rows) {
+  scene.allSymbols = allSymbols;
+  const meta = parseLogicBlocks(scene, graph, allSymbols, rows, nets, feedbackNets);
+  sceneMeta.set(scene, meta);
+  scene.logicBlocks = meta.blocks;
+  for (const symbol of allSymbols) symbol.logicBlockId = meta.ownerOfSymbol.get(symbol.key) ?? null;
+  if (!meta.blocks.length) return;
+  applyLayoutEntries(scene, options.logicBlocks);
+  syncScene(scene);
+}
+
+function parseLogicBlocks(scene, graph, allSymbols, rows, nets, feedbackNets) {
+  const problems = scene.problems;
+  const rawList = Array.isArray(graph.logic_blocks) ? graph.logic_blocks : [];
+  const blocks = [];
+  const blockById = new Map();
+  const rawMembers = new Map();
+  const rawParentById = new Map();
+  for (const raw of rawList) {
+    if (!raw || typeof raw !== 'object') {
+      problems.push('logic_blocks: entry is not an object');
+      continue;
+    }
+    if (!Number.isInteger(raw.id)) {
+      problems.push(`logic block ${JSON.stringify(raw.name ?? null)} has invalid id ${JSON.stringify(raw.id)}`);
+      continue;
+    }
+    const key = String(raw.id);
+    if (blockById.has(key)) {
+      problems.push(`duplicate logic block id ${raw.id}`);
+      continue;
+    }
+    if (typeof raw.name !== 'string') problems.push(`logic block ${raw.id} has invalid name ${JSON.stringify(raw.name)}`);
+    const block = {
+      key: `logicBlock:${raw.id}`,
+      kind: 'logicBlock',
+      id: raw.id,
+      name: typeof raw.name === 'string' ? raw.name : String(raw.name ?? ''),
+      parentId: null,
+      children: [],
+      members: Array.isArray(raw.members)
+        ? raw.members.filter((member) => member && typeof member === 'object').map((member) => ({ kind: member.kind, name: member.name }))
+        : [],
+      collapsed: false,
+      hidden: false,
+      empty: true,
+      x: undefined,
+      y: undefined,
+      width: 0,
+      height: 0,
+      frame: { x: 0, y: 0, width: 0, height: 0 },
+      pins: [],
+      inPins: [],
+      outPins: [],
+      controls: [],
+      symbolKeys: [],
+    };
+    blocks.push(block);
+    blockById.set(key, block);
+    rawMembers.set(block.key, Array.isArray(raw.members) ? raw.members : []);
+    rawParentById.set(block.key, raw.parent_id ?? null);
+  }
+  blocks.sort((a, b) => a.id - b.id);
+  for (const block of blocks) {
+    const rawParent = rawParentById.get(block.key);
+    if (rawParent === null || rawParent === undefined) continue;
+    if (!Number.isInteger(rawParent)) {
+      problems.push(`logic block ${block.name} has invalid parent ${JSON.stringify(rawParent)}`);
+      continue;
+    }
+    if (rawParent === block.id) {
+      problems.push(`logic block ${block.name} is its own parent`);
+      continue;
+    }
+    if (!blockById.has(String(rawParent))) {
+      problems.push(`logic block ${block.name} names unknown parent ${rawParent}`);
+      continue;
+    }
+    block.parentId = rawParent;
+  }
+  // A cyclic parent chain would recurse forever: break it at the block that
+  // closes the cycle, report it, and keep the rest of the tree intact.
+  for (const block of blocks) {
+    const seen = new Set();
+    let current = block;
+    while (current && current.parentId !== null) {
+      if (seen.has(current.key)) {
+        problems.push(`logic block ${block.name} has a cyclic parent chain`);
+        current.parentId = null;
+        break;
+      }
+      seen.add(current.key);
+      const parent = blockById.get(String(current.parentId));
+      if (!parent) {
+        problems.push(`logic block ${block.name} names unknown parent ${current.parentId}`);
+        current.parentId = null;
+        break;
+      }
+      current = parent;
+    }
+  }
+  const childrenOf = new Map(blocks.map((block) => [block.key, []]));
+  for (const block of blocks) {
+    if (block.parentId === null) continue;
+    childrenOf.get(String(blockById.get(String(block.parentId)).key)).push(block);
+  }
+  for (const list of childrenOf.values()) list.sort((a, b) => a.id - b.id);
+  for (const block of blocks) {
+    block.parent_id = block.parentId;
+    block.children = childrenOf.get(block.key).map((child) => child.id);
+  }
+  const roots = blocks.filter((block) => block.parentId === null);
+
+  const symbolByKindName = new Map();
+  for (const symbol of allSymbols) {
+    const key = `${symbol.kind}\u0000${symbol.name}`;
+    if (!symbolByKindName.has(key)) symbolByKindName.set(key, []);
+    symbolByKindName.get(key).push(symbol);
+  }
+  const directSymbolsOf = new Map(blocks.map((block) => [block.key, []]));
+  const ownerOfSymbol = new Map();
+  for (const block of blocks) {
+    for (const member of rawMembers.get(block.key) ?? []) {
+      if (!member || typeof member !== 'object') {
+        problems.push(`logic block ${block.name}: invalid member`);
+        continue;
+      }
+      const { kind, name } = member;
+      if (kind === 'instance' || kind === 'block') {
+        const symbol = (symbolByKindName.get(`${kind}\u0000${name}`) ?? [])[0];
+        if (!symbol) {
+          problems.push(`logic block ${block.name}: unknown member ${kind} ${JSON.stringify(name)}`);
+          continue;
+        }
+        const owned = ownerOfSymbol.get(symbol.key);
+        if (owned !== undefined && owned !== block.id) {
+          problems.push(`logic block ${block.name}: member ${kind} ${name} is already in logic block ${blockById.get(String(owned)).name}`);
+          continue;
+        }
+        if (owned === block.id) continue;
+        ownerOfSymbol.set(symbol.key, block.id);
+        directSymbolsOf.get(block.key).push(symbol);
+      } else if (kind === 'logic_block') {
+        const target = blocks.find((candidate) => candidate !== block && candidate.name === name)
+          ?? blocks.find((candidate) => candidate !== block && String(candidate.id) === String(name))
+          ?? null;
+        if (!target) {
+          if (block.name === name || String(block.id) === String(name)) {
+            problems.push(`logic block ${block.name}: cannot contain itself`);
+          } else {
+            problems.push(`logic block ${block.name}: unknown member logic_block ${JSON.stringify(name)}`);
+          }
+        }
+      } else {
+        problems.push(`logic block ${block.name}: unknown member kind ${JSON.stringify(kind)}`);
+      }
+    }
+  }
+  for (const block of blocks) {
+    const symbols = directSymbolsOf.get(block.key);
+    symbols.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    block.empty = symbols.length === 0 && childrenOf.get(block.key).length === 0;
+  }
+
+  const descendantSymbolsOf = new Map();
+  const subtreeBlocksOf = new Map();
+  const collect = (block) => {
+    if (descendantSymbolsOf.has(block.key)) return;
+    const symbols = directSymbolsOf.get(block.key).slice();
+    const subtree = [block];
+    for (const child of childrenOf.get(block.key)) {
+      collect(child);
+      symbols.push(...descendantSymbolsOf.get(child.key));
+      subtree.push(...subtreeBlocksOf.get(child.key));
+    }
+    symbols.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    descendantSymbolsOf.set(block.key, symbols);
+    subtreeBlocksOf.set(block.key, subtree);
+    block.symbolKeys = symbols.map((symbol) => symbol.key);
+  };
+  for (const block of blocks) collect(block);
+
+  const depthOf = new Map();
+  const markDepth = (block, depth) => {
+    depthOf.set(block.key, depth);
+    for (const child of childrenOf.get(block.key)) markDepth(child, depth + 1);
+  };
+  for (const root of roots) markDepth(root, 0);
+
+  const netSymbolEndpoints = new Map();
+  for (const symbol of allSymbols) {
+    for (const pin of [...symbol.inPins, ...symbol.controls, ...symbol.outPins]) {
+      if (pin.net === null || pin.net === undefined) continue;
+      if (!netSymbolEndpoints.has(pin.net)) netSymbolEndpoints.set(pin.net, []);
+      netSymbolEndpoints.get(pin.net).push({ symbol, driver: pin.direction === 'output' });
+    }
+  }
+  const netRowEndpoints = new Map();
+  for (const row of rows) {
+    if (!netRowEndpoints.has(row.net)) netRowEndpoints.set(row.net, []);
+    netRowEndpoints.get(row.net).push({ row, driver: row.direction === 'input' });
+  }
+
+  return {
+    graph,
+    blocks,
+    blockById,
+    roots,
+    childrenOf,
+    directSymbolsOf,
+    descendantSymbolsOf,
+    subtreeBlocksOf,
+    ownerOfSymbol,
+    depthOf,
+    allSymbols,
+    rows,
+    nets,
+    feedbackNets,
+    netSymbolEndpoints,
+    netRowEndpoints,
+    savedEntries: new Set(),
+  };
+}
+
+function applyLayoutEntries(scene, entries) {
+  const meta = sceneMeta.get(scene);
+  if (!meta) return;
+  const layout = entries && typeof entries === 'object' && !Array.isArray(entries) ? entries : {};
+  for (const block of meta.blocks) {
+    const entry = layout[String(block.id)];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      block.collapsed = false;
+      continue;
+    }
+    block.collapsed = entry.collapsed === true;
+    meta.savedEntries.add(block.key);
+    if (Number.isFinite(entry.x) && Number.isFinite(entry.y)) {
+      block.x = snapPhase(entry.x);
+      block.y = snapPhase(entry.y);
+    }
+  }
+}
+
+function computeBlockPins(meta, block) {
+  if (!block.collapsed) {
+    block.inPins = [];
+    block.outPins = [];
+    block.pins = [];
+    block.controls = [];
+    block.cardHeight = 0;
+    return;
+  }
+  const inside = new Set(meta.descendantSymbolsOf.get(block.key));
+  const inputs = [];
+  const outputs = [];
+  for (const net of meta.nets) {
+    let insideDriver = false;
+    let insideConsumer = false;
+    let outsideDriver = false;
+    let outsideConsumer = false;
+    for (const endpoint of meta.netSymbolEndpoints.get(net.name) ?? []) {
+      if (inside.has(endpoint.symbol)) {
+        if (endpoint.driver) insideDriver = true;
+        else insideConsumer = true;
+      } else if (endpoint.driver) outsideDriver = true;
+      else outsideConsumer = true;
+    }
+    for (const endpoint of meta.netRowEndpoints.get(net.name) ?? []) {
+      if (endpoint.driver) outsideDriver = true;
+      else outsideConsumer = true;
+    }
+    if (outsideDriver && insideConsumer) inputs.push(net);
+    if (insideDriver && outsideConsumer) outputs.push(net);
+  }
+  inputs.sort(byName);
+  outputs.sort(byName);
+  block.inPins = inputs.map((net, index) => ({
+    name: net.name,
+    direction: 'input',
+    net: net.name,
+    width: net.width,
+    dx: 0,
+    dy: PIN_TOP + index * PIN_ROW,
+  }));
+  block.outPins = outputs.map((net, index) => ({
+    name: net.name,
+    direction: 'output',
+    net: net.name,
+    width: net.width,
+    dx: SYMBOL_WIDTH,
+    dy: PIN_TOP + index * PIN_ROW,
+  }));
+  block.pins = [...block.inPins, ...block.outPins];
+  block.controls = [];
+  block.cardHeight = Math.ceil((PIN_TOP + Math.max(block.inPins.length, block.outPins.length, 1) * PIN_ROW + 12) / GRID) * GRID;
+}
+
+// Recompute everything that depends on folding or on moved boxes: which
+// members are hidden, each block's frame or card box, its boundary pins, the
+// visible symbols and the wires between the visible endpoints.
+function syncScene(scene) {
+  const meta = sceneMeta.get(scene);
+  if (!meta || !meta.blocks.length) return;
+  const markHidden = (block, ancestorCollapsed) => {
+    block.hidden = ancestorCollapsed;
+    const collapsedHere = ancestorCollapsed || block.collapsed;
+    for (const child of meta.childrenOf.get(block.key)) markHidden(child, collapsedHere);
+  };
+  for (const root of meta.roots) markHidden(root, false);
+  for (const block of meta.blocks) computeBlockPins(meta, block);
+
+  const ordered = meta.blocks.slice().sort((a, b) => (meta.depthOf.get(b.key) - meta.depthOf.get(a.key)) || a.id - b.id);
+  for (const block of ordered) {
+    if (block.empty) {
+      if (!Number.isFinite(block.x) || !Number.isFinite(block.y)) {
+        block.x = DEFAULT_BLOCK_X;
+        block.y = DEFAULT_BLOCK_Y;
+      }
+      block.frame = { x: block.x, y: block.y, width: EMPTY_BLOCK_WIDTH, height: EMPTY_BLOCK_HEIGHT };
+    } else {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      const addBox = (x, y, width, height) => {
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+        maxX = Math.max(maxX, x + width);
+        maxY = Math.max(maxY, y + height);
+      };
+      for (const symbol of meta.directSymbolsOf.get(block.key)) addBox(symbol.x, symbol.y, symbol.width, symbol.height);
+      for (const child of meta.childrenOf.get(block.key)) addBox(child.x, child.y, child.width, child.height);
+      if (!Number.isFinite(minX)) {
+        const x = Number.isFinite(block.x) ? block.x : DEFAULT_BLOCK_X;
+        const y = Number.isFinite(block.y) ? block.y : DEFAULT_BLOCK_Y;
+        addBox(x, y, EMPTY_BLOCK_WIDTH, EMPTY_BLOCK_HEIGHT);
+      }
+      block.frame = {
+        x: minX - FRAME_PAD,
+        y: minY - FRAME_TOP,
+        width: maxX - minX + FRAME_PAD * 2,
+        height: maxY - minY + FRAME_TOP + FRAME_PAD,
+      };
+    }
+    if (block.collapsed) {
+      if (!Number.isFinite(block.x) || !Number.isFinite(block.y)) {
+        block.x = block.frame.x;
+        block.y = block.frame.y;
+      }
+      block.width = SYMBOL_WIDTH;
+      block.height = block.cardHeight || Math.ceil((PIN_TOP + PIN_ROW + 12) / GRID) * GRID;
+    } else if (block.empty) {
+      block.width = EMPTY_BLOCK_WIDTH;
+      block.height = EMPTY_BLOCK_HEIGHT;
+    } else {
+      block.x = block.frame.x;
+      block.y = block.frame.y;
+      block.width = block.frame.width;
+      block.height = block.frame.height;
+    }
+  }
+
+  const visible = [];
+  for (const symbol of meta.allSymbols) {
+    const ownerId = meta.ownerOfSymbol.get(symbol.key);
+    const owner = ownerId === undefined ? null : meta.blockById.get(String(ownerId)) ?? null;
+    const hidden = Boolean(owner && (owner.hidden || owner.collapsed));
+    symbol.hidden = hidden;
+    if (!hidden) visible.push(symbol);
+  }
+  scene.symbols = visible;
+
+  for (const symbol of meta.allSymbols) {
+    for (const pin of [...symbol.inPins, ...symbol.controls, ...symbol.outPins]) {
+      pin.point = { x: symbol.x + pin.dx, y: symbol.y + pin.dy };
+    }
+  }
+  for (const block of meta.blocks) {
+    for (const pin of [...block.inPins, ...block.outPins]) {
+      pin.point = { x: block.x + pin.dx, y: block.y + pin.dy };
+    }
+  }
+  for (const row of meta.rows) row.point = { x: row.direction === 'input' ? row.x + ROW_WIDTH : row.x, y: row.y + ROW_HEIGHT / 2 };
+
+  const visibleBlocks = meta.blocks.filter((block) => !block.hidden && block.collapsed);
+  const wires = [];
+  for (const net of meta.nets) {
+    const wire = {
+      net: net.name,
+      width: net.width,
+      dataType: net.dataType,
+      bus: net.bus,
+      source: net.source,
+      feedback: meta.feedbackNets.has(net.name),
+      drivers: [],
+      consumers: [],
+    };
+    for (const symbol of scene.symbols) {
+      for (const pin of [...symbol.inPins, ...symbol.controls, ...symbol.outPins]) {
+        if (pin.net !== net.name) continue;
+        (pin.direction === 'output' ? wire.drivers : wire.consumers).push({ x: symbol.x + pin.dx, y: symbol.y + pin.dy });
+      }
+    }
+    for (const block of visibleBlocks) {
+      for (const pin of block.pins) {
+        if (pin.net !== net.name) continue;
+        (pin.direction === 'output' ? wire.drivers : wire.consumers).push({ x: block.x + pin.dx, y: block.y + pin.dy });
+      }
+    }
+    for (const row of meta.rows) {
+      if (row.net !== net.name) continue;
+      const point = { x: row.direction === 'input' ? row.x + ROW_WIDTH : row.x, y: row.y + ROW_HEIGHT / 2 };
+      (row.direction === 'input' ? wire.drivers : wire.consumers).push(point);
+    }
+    if (wire.drivers.length || wire.consumers.length) wires.push(wire);
+  }
+  scene.wires = wires;
+
+  let right = 0;
+  let bottom = 0;
+  for (const symbol of scene.symbols) {
+    right = Math.max(right, symbol.x + symbol.width);
+    bottom = Math.max(bottom, symbol.y + symbol.height);
+  }
+  for (const row of meta.rows) {
+    right = Math.max(right, row.x + row.width2);
+    bottom = Math.max(bottom, row.y + row.height);
+  }
+  for (const block of meta.blocks) {
+    if (block.hidden) continue;
+    right = Math.max(right, block.x + block.width);
+    bottom = Math.max(bottom, block.y + block.height);
+  }
+  scene.width = Math.max(scene.width, right + MARGIN);
+  scene.height = Math.max(scene.height, bottom + MARGIN);
+}
+
+function blockSubtree(scene, id) {
+  const meta = sceneMeta.get(scene);
+  const block = meta ? meta.blockById.get(String(id)) : null;
+  if (!block) return { symbols: [], blocks: [] };
+  return {
+    symbols: meta.descendantSymbolsOf.get(block.key).slice(),
+    blocks: meta.subtreeBlocksOf.get(block.key).slice(),
+  };
+}
+
+const boxOf = (item, widthKey = 'width', heightKey = 'height') => ({
+  x: item.x,
+  y: item.y,
+  width: item[widthKey],
+  height: item[heightKey],
+});
+const boxesIntersect = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+// Move the overlapping same-level siblings of a grown block vertically by the
+// smallest grid displacement, keeping the standard 16 px gap and preferring
+// downward on a tie. Moving a sibling can grow its parent frame, which is then
+// processed at the next level up.
+function resolveOverlaps(scene, options = {}) {
+  const meta = sceneMeta.get(scene);
+  if (!meta || !meta.blocks.length) return { nodes: {}, logicBlocks: {} };
+  syncScene(scene);
+  const beforeNodes = new Map();
+  for (const symbol of meta.allSymbols) beforeNodes.set(symbol.key, { x: symbol.x, y: symbol.y });
+  for (const row of meta.rows) beforeNodes.set(row.key, { x: row.x, y: row.y });
+  const beforeBlocks = new Map();
+  for (const block of meta.blocks) beforeBlocks.set(block.key, { x: block.x, y: block.y });
+
+  const parentOf = (block) => (block.parentId === null ? null : meta.blockById.get(String(block.parentId)) ?? null);
+  const blockElement = (block) => ({ kind: 'block', key: block.key, item: block, box: () => boxOf(block) });
+  const symbolElement = (symbol) => ({ kind: 'symbol', key: symbol.key, item: symbol, box: () => boxOf(symbol) });
+  const rowElement = (row) => ({ kind: 'row', key: row.key, item: row, box: () => boxOf(row, 'width2', 'height') });
+  const siblingsOf = (block) => {
+    const parent = parentOf(block);
+    const list = [];
+    if (parent) {
+      for (const child of meta.childrenOf.get(parent.key)) if (child !== block) list.push(blockElement(child));
+      for (const symbol of meta.directSymbolsOf.get(parent.key)) list.push(symbolElement(symbol));
+    } else {
+      for (const root of meta.roots) if (root !== block) list.push(blockElement(root));
+      for (const symbol of meta.allSymbols) if (meta.ownerOfSymbol.get(symbol.key) === undefined) list.push(symbolElement(symbol));
+      for (const row of meta.rows) list.push(rowElement(row));
+    }
+    return list;
+  };
+  const validShift = (box, obstacles, dy) => {
+    const y = box.y + dy;
+    for (const other of obstacles) {
+      if (!(box.x < other.x + other.width && other.x < box.x + box.width)) continue;
+      if (!(y + box.height + SYMBOL_GAP <= other.y || y >= other.y + other.height + SYMBOL_GAP)) return false;
+    }
+    return true;
+  };
+  const minimalShift = (box, obstacles) => {
+    for (let step = 1; step <= 10000; ++step) {
+      const down = GRID * step;
+      if (validShift(box, obstacles, down)) return down;
+      const up = -GRID * step;
+      if (validShift(box, obstacles, up)) return up;
+    }
+    return null;
+  };
+  const translateBlock = (block, dy) => {
+    for (const symbol of meta.descendantSymbolsOf.get(block.key)) symbol.y += dy;
+    for (const sub of meta.subtreeBlocksOf.get(block.key)) sub.y += dy;
+  };
+  const queue = [];
+  const queued = new Set();
+  const enqueue = (block) => {
+    if (!block || block.hidden || queued.has(block.key)) return;
+    queued.add(block.key);
+    queue.push(block);
+  };
+  const enqueueAncestors = (block) => {
+    for (let parent = parentOf(block); parent; parent = parentOf(parent)) enqueue(parent);
+  };
+  if (Array.isArray(options.blocks) && options.blocks.length) {
+    for (const reference of options.blocks) {
+      const id = reference && typeof reference === 'object' ? reference.id ?? reference : reference;
+      const block = meta.blockById.get(String(id));
+      if (!block) continue;
+      enqueue(block);
+      enqueueAncestors(block);
+    }
+  } else if (options.detect !== false) {
+    for (const block of meta.blocks) {
+      if (block.hidden) continue;
+      const box = boxOf(block);
+      if (siblingsOf(block).some((sibling) => boxesIntersect(box, sibling.box()))) {
+        enqueue(block);
+        enqueueAncestors(block);
+      }
+    }
+  }
+  while (queue.length) {
+    queue.sort((a, b) => (meta.depthOf.get(b.key) - meta.depthOf.get(a.key)) || a.id - b.id);
+    const block = queue.shift();
+    queued.delete(block.key);
+    if (block.hidden) continue;
+    const parent = parentOf(block);
+    const siblings = siblingsOf(block);
+    siblings.sort((a, b) => {
+      const boxA = a.box();
+      const boxB = b.box();
+      return (boxA.y - boxB.y) || (boxA.x - boxB.x) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+    });
+    for (const sibling of siblings) {
+      if (sibling.kind === 'block' && sibling.item.hidden) continue;
+      const blockBox = boxOf(block);
+      const siblingBox = sibling.box();
+      if (!boxesIntersect(blockBox, siblingBox)) continue;
+      const obstacles = [blockBox, ...siblings.filter((entry) => entry !== sibling).map((entry) => entry.box())];
+      const dy = minimalShift(siblingBox, obstacles);
+      if (!dy) continue;
+      const parentBefore = parent ? { width: parent.frame.width, height: parent.frame.height } : null;
+      if (sibling.kind === 'symbol') sibling.item.y += dy;
+      else if (sibling.kind === 'row') sibling.item.y += dy;
+      else translateBlock(sibling.item, dy);
+      syncScene(scene);
+      if (parent) {
+        const parentNow = meta.blockById.get(String(parent.key));
+        if (parentNow && (parentNow.frame.width > parentBefore.width || parentNow.frame.height > parentBefore.height)) enqueue(parentNow);
+      }
+    }
+  }
+  syncScene(scene);
+
+  const nodes = {};
+  for (const symbol of meta.allSymbols) {
+    const before = beforeNodes.get(symbol.key);
+    if (before && (before.x !== symbol.x || before.y !== symbol.y)) nodes[symbol.key] = { x: symbol.x, y: symbol.y };
+  }
+  for (const row of meta.rows) {
+    const before = beforeNodes.get(row.key);
+    if (before && (before.x !== row.x || before.y !== row.y)) nodes[row.key] = { x: row.x, y: row.y };
+  }
+  const logicBlocks = {};
+  for (const block of meta.blocks) {
+    const before = beforeBlocks.get(block.key);
+    if (!before || (before.x === block.x && before.y === block.y)) continue;
+    if (!block.collapsed && !block.empty && !meta.savedEntries.has(block.key)) continue;
+    logicBlocks[String(block.id)] = { collapsed: block.collapsed, x: block.x, y: block.y };
+  }
+  return { nodes, logicBlocks };
 }
 
 // Does an axis-aligned segment pass through a box's interior? Edges are open,
@@ -884,6 +1494,14 @@ function refreshWireEnds(scene) {
       const wire = pin.net === null ? null : wires.get(pin.net);
       if (!wire) continue;
       (pin.direction === 'output' ? wire.drivers : wire.consumers).push(pinPointOf(symbol, pin));
+    }
+  }
+  for (const block of scene.logicBlocks ?? []) {
+    if (block.hidden || !block.collapsed) continue;
+    for (const pin of [...block.inPins, ...block.outPins]) {
+      const wire = pin.net === null ? null : wires.get(pin.net);
+      if (!wire) continue;
+      (pin.direction === 'output' ? wire.drivers : wire.consumers).push(pinPointOf(block, pin));
     }
   }
   for (const row of scene.rows ?? []) {
@@ -942,6 +1560,8 @@ function routes(scene) {
   // stub leaves the box outward.
   const boxes = [
     ...symbols.map((symbol) => ({ x: symbol.x, y: symbol.y, width: symbol.width, height: symbol.height })),
+    ...(scene.logicBlocks ?? []).filter((block) => !block.hidden && block.collapsed)
+      .map((block) => ({ x: block.x, y: block.y, width: block.width, height: block.height })),
     ...rows.map((row) => ({ x: row.x, y: row.y, width: row.width2, height: row.height })),
   ];
   const bucketOf = (value) => Math.round(value / BUCKET);
@@ -980,6 +1600,12 @@ function routes(scene) {
   for (const symbol of symbols) {
     for (const pin of [...symbol.inPins, ...symbol.controls, ...symbol.outPins]) {
       if (pin.net !== null) indexPin({ x: symbol.x + pin.dx, y: symbol.y + pin.dy }, pin.net);
+    }
+  }
+  for (const block of scene.logicBlocks ?? []) {
+    if (block.hidden || !block.collapsed) continue;
+    for (const pin of [...block.inPins, ...block.outPins]) {
+      if (pin.net !== null) indexPin({ x: block.x + pin.dx, y: block.y + pin.dy }, pin.net);
     }
   }
   for (const row of rows) indexPin({ x: row.direction === 'input' ? row.x + ROW_WIDTH : row.x, y: row.y + ROW_HEIGHT / 2 }, row.net);
@@ -1382,6 +2008,11 @@ function fitToRoutes(scene, routed) {
     right = Math.max(right, row.x + ROW_WIDTH);
     bottom = Math.max(bottom, row.y + ROW_HEIGHT);
   }
+  for (const block of scene.logicBlocks ?? []) {
+    if (block.hidden) continue;
+    right = Math.max(right, block.x + block.width);
+    bottom = Math.max(bottom, block.y + block.height);
+  }
   for (const entry of routed) {
     for (const [from, to] of entry.segments) {
       right = Math.max(right, from.x, to.x);
@@ -1553,7 +2184,21 @@ function routeInvariantsHold(scene, entries) {
 }
 
 function buildLayout(graph, options = {}) {
-  const scene = buildScene(graph, options);
+  // Placement and route-aware adjustment are independent of folding: the
+  // collapsed view only hides members and reroutes the boundary pins. Build
+  // the unfolded scene first, then apply the stored folding and positions.
+  const scene = buildScene(graph, { ...options, logicBlocks: {} });
+  const meta = sceneMeta.get(scene);
+  const hasLogic = Boolean(meta && meta.blocks.length);
+  const finish = (routes) => {
+    if (!hasLogic) return { scene, routes, updates: { nodes: {}, logicBlocks: {} } };
+    applyLayoutEntries(scene, options.logicBlocks);
+    syncScene(scene);
+    const updates = Array.isArray(options.blocks) && options.blocks.length
+      ? resolveOverlaps(scene, { blocks: options.blocks })
+      : { nodes: {}, logicBlocks: {} };
+    return { scene, routes: api.routes(scene), updates };
+  };
   const baseline = api.routes(scene);
   const baselineBottom = bottomRouteCount(scene, baseline);
   const fixed = options.fixed ?? {};
@@ -1592,7 +2237,7 @@ function buildLayout(graph, options = {}) {
     const stat = routesByNet.get(row.net);
     nodes.push({ kind: 'row', item: row, key: row.key, x: row.x, y: row.y, w: row.width2, h: row.height, target: stat ? stat.trunk - row.height / 2 : null });
   }
-  if (!nodes.length) return { scene, routes: baseline };
+  if (!nodes.length) return finish(baseline);
   const fixedBoxes = [];
   for (const symbol of scene.symbols ?? []) if (isFixed(symbol.key)) fixedBoxes.push({ x: symbol.x, y: symbol.y, w: symbol.width, h: symbol.height });
   for (const row of scene.rows ?? []) if (isFixed(row.key)) fixedBoxes.push({ x: row.x, y: row.y, w: row.width2, h: row.height });
@@ -1605,7 +2250,7 @@ function buildLayout(graph, options = {}) {
       if (box.y < node.y) low = Math.max(low, box.y + box.h + SYMBOL_GAP);
       else if (box.y > node.y) high = Math.min(high, box.y - SYMBOL_GAP - node.h);
     }
-    if (low > high) return { scene, routes: baseline };
+    if (low > high) return finish(baseline);
     const target = node.target === null ? node.y : node.target;
     node.low = low;
     node.high = high;
@@ -1642,7 +2287,7 @@ function buildLayout(graph, options = {}) {
       let cap = node.high;
       if (index + 1 < group.length) cap = Math.min(cap, group[index + 1].y2 - SYMBOL_GAP - node.h);
       node.y2 = Math.min(node.y2, cap);
-      if (node.y2 < node.low) return { scene, routes: baseline };
+      if (node.y2 < node.low) return finish(baseline);
     }
   }
   let moved = false;
@@ -1651,10 +2296,10 @@ function buildLayout(graph, options = {}) {
     node.item.y = node.y2;
     moved = true;
   }
-  if (!moved) return { scene, routes: baseline };
+  if (!moved) return finish(baseline);
   if (!layoutValid(scene, nodes)) {
     for (const node of nodes) node.item.y = node.y;
-    return { scene, routes: baseline };
+    return finish(baseline);
   }
   const width = scene.width;
   const height = scene.height;
@@ -1673,7 +2318,7 @@ function buildLayout(graph, options = {}) {
     refreshWireEnds(scene);
     scene.width = width;
     scene.height = height;
-    return { scene, routes: baseline };
+    return finish(baseline);
   }
   for (const node of nodes) {
     const item = node.item;
@@ -1687,13 +2332,28 @@ function buildLayout(graph, options = {}) {
       item.anchor.y = item.y;
     }
   }
-  return { scene, routes: candidate };
+  return finish(candidate);
 }
 
 // The page gets one global; the extension host (src/preview.js) requires the
 // same file, so the variant key that picks a target graph is one function, not
 // two copies that could drift.
-const api = { GRID, snapPhase, buildScene, buildLayout, routes, domainKey, domainLabel, domainSummary, variantKey };
+const api = {
+  GRID,
+  FRAME_PAD,
+  FRAME_TITLE,
+  snapPhase,
+  buildScene,
+  buildLayout,
+  routes,
+  syncScene,
+  resolveOverlaps,
+  blockSubtree,
+  domainKey,
+  domainLabel,
+  domainSummary,
+  variantKey,
+};
 if (typeof module === 'object' && module && module.exports) module.exports = api;
 if (typeof window !== 'undefined') window.LiveSchematicScene = api;
 })();

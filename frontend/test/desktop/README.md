@@ -37,7 +37,7 @@ node test/desktop/verify-routes-local.cjs --label routes-$(date +%Y%m%d-%H%M)
 
 | 命令 | 断言重点 |
 | --- | --- |
-| `verify-desktop.cjs` | 页面图形/连线/拖拽/刷新/错误面板/打包一致性；扩展确实用配置启动后端、创建 db，拖拽存进扩展拉起的那一个，扩展关闭后该进程被回收 |
+| `verify-desktop.cjs` | 页面图形/连线/拖拽/刷新/错误面板/打包一致性、逻辑块创建/折叠/刷新恢复/展开；扩展确实用配置启动后端、创建 db，拖拽存进扩展拉起的那一个，扩展关闭后该进程被回收 |
 | `verify-routes-local.cjs` | 同 `verify-desktop.cjs`，但额外断言“任意两条线不共线”（首次渲染、拖拽保存后、刷新后三次检查） |
 
 脚本无法预知扩展拿到的端口，所以它另起一个后端（`ref.f` / `ref.db`）只用于取
@@ -85,7 +85,7 @@ VSIX；验收脚本会断言 VSIX 里没有 `test/` 文件。
 
 ## 产物
 
-- `assets/screens/<label>/`：`00-*.png` … `05-*.png` 截图；失败时多一个
+- `assets/screens/<label>/`：`00-*.png` … `06-*.png` 截图（`06-logic-block.png` 为逻辑块折叠验收）；失败时多一个
   `failure.json`，含页面错误、控制台错误、扩展宿主日志尾部、托管模式的数据库
   内容和进程信息。
 - `assets/live-schematic-<label>.vsix`：本次打包的扩展，可直接

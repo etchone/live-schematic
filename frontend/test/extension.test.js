@@ -59,6 +59,12 @@ function backend(graphs) {
     // The project rescan's answer; a test can make it fail or report no change.
     reloadAnswer: { status: 200, body: { changed: true } },
     sourceAnswers: {},
+    // Stored layout documents by module, and the mutable logic-block lists the
+    // five endpoints read and write.
+    layouts: new Map(),
+    logicBlocks: new Map(),
+    failures: {},
+    nextBlockId: 100,
   };
   const defaultRange = (kind, module) => {
     const source = graphs[module]?.source;
@@ -67,13 +73,25 @@ function backend(graphs) {
     const line = { instance: 6, port: 4, net: 5, block: 8 }[kind] ?? 1;
     return { file, start_line: line, end_line: line };
   };
+  const answer = (status, body) => ({ ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(body) });
+  const blockList = (module) => {
+    if (!server.logicBlocks.has(module)) server.logicBlocks.set(module, structuredClone(graphs[module]?.logic_blocks ?? []));
+    const list = server.logicBlocks.get(module);
+    if (graphs[module]) graphs[module].logic_blocks = list;
+    return list;
+  };
+  const findBlock = (list, id) => {
+    const index = list.findIndex((block) => String(block.id) === String(id));
+    return { index, block: index >= 0 ? list[index] : null };
+  };
   server.fetch = async (url, options = {}) => {
-    calls.push({ url, method: options.method ?? 'GET', headers: options.headers ?? {}, body: options.body });
+    const method = options.method ?? 'GET';
+    calls.push({ url, method, headers: options.headers ?? {}, body: options.body });
     const path = new URL(url).pathname;
     if (path === '/api/reload') {
-      const answer = server.reloadAnswer;
-      if (answer instanceof Error) throw answer;
-      return { ok: answer.status >= 200 && answer.status < 300, status: answer.status, text: async () => JSON.stringify(answer.body) };
+      const reply = server.reloadAnswer;
+      if (reply instanceof Error) throw reply;
+      return { ok: reply.status >= 200 && reply.status < 300, status: reply.status, text: async () => JSON.stringify(reply.body) };
     }
     if (path.endsWith('/source')) {
       const match = /^\/api\/modules\/([^/]+)(?:\/(instances|ports|nets|blocks)\/([^/]+))?\/source$/.exec(path);
@@ -84,23 +102,68 @@ function backend(graphs) {
       const key = `${kind}:${module}:${name ?? ''}`;
       const override = Object.prototype.hasOwnProperty.call(server.sourceAnswers, key) ? server.sourceAnswers[key] : undefined;
       if (override instanceof Error) throw override;
-      if (override && typeof override.status === 'number') {
-        return {
-          ok: override.status >= 200 && override.status < 300,
-          status: override.status,
-          text: async () => JSON.stringify(override.body),
-        };
-      }
+      if (override && typeof override.status === 'number') return answer(override.status, override.body);
       const range = override !== undefined ? override : defaultRange(kind, module);
-      return { ok: true, status: 200, text: async () => JSON.stringify(range) };
+      return answer(200, range);
     }
-    const layout = path.endsWith('/layout');
+    const failure = server.failures[`${method} ${path}`];
+    if (failure) {
+      if (failure instanceof Error) throw failure;
+      return answer(failure.status, failure.body);
+    }
+    const blockPath = /^\/api\/modules\/([^/]+)\/logic-blocks(?:\/([^/]+))?(\/members)?$/.exec(path);
+    if (blockPath) {
+      const module = decodeURIComponent(blockPath[1]);
+      const blockId = blockPath[2] === undefined ? null : decodeURIComponent(blockPath[2]);
+      const membersPath = blockPath[3] === '/members';
+      if (!(module in graphs)) return answer(404, { error: `module not found: ${module}` });
+      const list = blockList(module);
+      if (method === 'GET' && blockId === null) return answer(200, { logic_blocks: list });
+      if (method === 'POST' && blockId === null) {
+        const input = JSON.parse(options.body);
+        const created = { id: server.nextBlockId++, name: input.name, parent_id: input.parent ?? null, members: input.members ?? [] };
+        list.push(created);
+        return answer(200, created);
+      }
+      if (method === 'PATCH' && blockId !== null && !membersPath) {
+        const { block } = findBlock(list, blockId);
+        if (!block) return answer(404, { error: `logic block not found: ${blockId}` });
+        const changes = JSON.parse(options.body);
+        if (changes && typeof changes.name === 'string') block.name = changes.name;
+        if (changes && (changes.parent === null || Number.isInteger(changes.parent))) block.parent_id = changes.parent;
+        return answer(200, block);
+      }
+      if (method === 'PUT' && blockId !== null && membersPath) {
+        const { block } = findBlock(list, blockId);
+        if (!block) return answer(404, { error: `logic block not found: ${blockId}` });
+        const body = JSON.parse(options.body);
+        block.members = body.members ?? [];
+        return answer(200, block);
+      }
+      if (method === 'DELETE' && blockId !== null && !membersPath) {
+        const { index, block } = findBlock(list, blockId);
+        if (!block) return answer(404, { error: `logic block not found: ${blockId}` });
+        list.splice(index, 1);
+        return answer(200, { status: 'ok' });
+      }
+      return answer(404, { error: 'not found' });
+    }
+    const layoutPath = /^\/api\/modules\/([^/]+)\/layout$/.exec(path);
+    if (layoutPath) {
+      const module = decodeURIComponent(layoutPath[1]);
+      if ((method ?? 'GET') === 'PUT') {
+        const document = options.body === undefined ? null : JSON.parse(options.body);
+        server.layouts.set(module, document);
+        if (graphs[module]) graphs[module].layout = document;
+        return answer(200, { status: 'ok' });
+      }
+      const document = server.layouts.has(module) ? server.layouts.get(module) : null;
+      return answer(200, document);
+    }
     const name = decodeURIComponent(/\/api\/modules\/([^/?]+)/.exec(path)?.[1] ?? '');
-    const body = layout
-      ? options.method === 'PUT' ? { status: 'ok' } : null
-      : graphs[name];
-    if (!layout && !body) return { ok: false, status: 404, text: async () => JSON.stringify({ error: `module not found: ${name}` }) };
-    return { ok: true, status: 200, text: async () => JSON.stringify(body) };
+    const body = graphs[name];
+    if (!body) return answer(404, { error: `module not found: ${name}` });
+    return answer(200, body);
   };
   return server;
 }
@@ -192,7 +255,7 @@ test('Open Module Preview creates a panel beside the editor and starts a load', 
     const render = panel.webview.posted[1];
     assert.equal(render.graph.name, 'top');
     assert.deepEqual(render.targets.map((target) => target.name), ['leaf']);
-    assert.deepEqual(render.layout, { nodes: {}, foreign: false, reason: 'empty' });
+    assert.deepEqual(render.layout, { nodes: {}, logicBlocks: {}, foreign: false, reason: 'empty' });
     assert.equal(reloadRequests(server).length, 0, 'opening a preview does not rescan the project');
     assert.equal(graphRequests(server, 'top').length, 1);
     assert.equal(graphRequests(server, 'leaf').length, 1, 'a target graph is read without scanning the project');
@@ -232,7 +295,7 @@ test('an error before the page is ready is replayed too', async () => {
   }
 });
 
-test('a move from the page is written to that variant\'s layout document', async () => {
+test('a legacy move message from the page is still written to that variant\'s layout document', async () => {
   const { fake, server, restore } = extensionOf();
   try {
     await fake.run('liveSchematic.openPreview');
@@ -251,7 +314,7 @@ test('a move from the page is written to that variant\'s layout document', async
   }
 });
 
-test('a malformed move is not sent to the backend', async () => {
+test('a malformed legacy move is not sent to the backend', async () => {
   const { fake, server, restore } = extensionOf();
   try {
     await fake.run('liveSchematic.openPreview');
@@ -565,6 +628,339 @@ test('opening a preview without backendExecutable reports the missing setting an
     assert.equal(fake.errors.length, 1, 'the missing executable is reported to the user');
     assert.match(fake.errors[0], /liveSchematic\.backendExecutable is not set/);
     assert.equal(server.calls.length, 0, 'no request is sent');
+  } finally {
+    restore();
+  }
+});
+
+
+test('a stored layout on the graph reaches the page with its logic blocks', async () => {
+  const { fake, graphs, restore } = extensionOf();
+  try {
+    graphs.top.layout = {
+      'liveSchematic.preview': {
+        version: 1,
+        nodes: { 'instance:u_named': { x: 240, y: 160 } },
+        logicBlocks: { '7': { collapsed: true, x: 100, y: 200 } },
+      },
+    };
+    await fake.run('liveSchematic.openPreview', 'top');
+    const render = panelOf(fake).webview.posted.find((message) => message.type === 'render');
+    assert.deepEqual(render.layout, {
+      nodes: { 'instance:u_named': { x: 244, y: 164 } },
+      logicBlocks: { '7': { collapsed: true, x: 100, y: 204 } },
+      foreign: false,
+      reason: 'ours',
+    });
+  } finally {
+    restore();
+  }
+});
+
+test('a layout message merges nodes and logic blocks into the latest stored document', async () => {
+  const { fake, server, restore } = extensionOf();
+  try {
+    await fake.run('liveSchematic.openPreview', 'top');
+    const panel = panelOf(fake);
+    server.layouts.set('top', {
+      other: 'kept',
+      'liveSchematic.preview': {
+        version: 1,
+        notes: 'keep',
+        nodes: { 'instance:old': { x: 4, y: 4 } },
+        logicBlocks: { '7': { collapsed: false, x: 100, y: 100 } },
+      },
+    });
+    const before = server.calls.length;
+    panel.receive({
+      type: 'layout',
+      nodes: { 'instance:u_named': { x: 240, y: 160 } },
+      logicBlocks: { '8': { collapsed: true, x: 100, y: 200 } },
+    });
+    await waitFor(() => panel.webview.posted.some((message) => message.type === 'status' && message.text === 'Layout saved.'), 'the layout save to finish');
+    const fresh = server.calls.slice(before);
+    assert.deepEqual(fresh.map((call) => `${call.method} ${new URL(call.url).pathname}`), [
+      'GET /api/modules/top/layout',
+      'PUT /api/modules/top/layout',
+    ]);
+    const put = fresh.find((call) => call.method === 'PUT');
+    assert.deepEqual(JSON.parse(put.body), {
+      other: 'kept',
+      'liveSchematic.preview': {
+        version: 1,
+        notes: 'keep',
+        nodes: { 'instance:old': { x: 4, y: 4 }, 'instance:u_named': { x: 244, y: 164 } },
+        logicBlocks: {
+          '7': { collapsed: false, x: 100, y: 100 },
+          '8': { collapsed: true, x: 100, y: 204 },
+        },
+      },
+    });
+  } finally {
+    restore();
+  }
+});
+
+test('malformed layout messages are ignored and never reach the backend', async () => {
+  const { fake, server, restore } = extensionOf();
+  try {
+    await fake.run('liveSchematic.openPreview', 'top');
+    const panel = panelOf(fake);
+    const before = server.calls.length;
+    for (const message of [
+      { type: 'layout' },
+      { type: 'layout', nodes: [] },
+      { type: 'layout', nodes: { nope: { x: 1, y: 2 } } },
+      { type: 'layout', nodes: { 'instance:u': { x: 'a', y: 2 } } },
+      { type: 'layout', logicBlocks: { x: { collapsed: true, x: 1, y: 2 } } },
+      { type: 'layout', logicBlocks: { '7': { collapsed: 'yes', x: 1, y: 2 } } },
+      { type: 'layout', logicBlocks: { '7': { collapsed: true, x: 1 } } },
+      { type: 'layout', nodes: { 'instance:u': { x: 1, y: 2 } }, logicBlocks: [] },
+    ]) {
+      panel.receive(message);
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(server.calls.length, before, 'no request is sent');
+    assert.equal(server.calls.filter((call) => call.method === 'PUT').length, 0);
+    assert.equal(panel.webview.posted.filter((message) => message.type === 'status').length, 0);
+  } finally {
+    restore();
+  }
+});
+
+test('a group message asks for a name and creates the logic block with parent and members', async () => {
+  const { fake, server, restore } = extensionOf({ inputValues: ['front'] });
+  try {
+    await fake.run('liveSchematic.openPreview', 'top');
+    const panel = panelOf(fake);
+    panel.receive({
+      type: 'group',
+      parent: null,
+      members: [{ kind: 'instance', name: 'u_named' }, { kind: 'block', name: 'b' }],
+    });
+    await waitFor(() => fake.opened.some((entry) => entry.kind === 'input'), 'the name prompt opens');
+    const prompt = fake.opened.filter((entry) => entry.kind === 'input').at(-1);
+    assert.equal(prompt.title, 'Live Schematic: new logic block');
+    assert.equal(prompt.prompt, 'Logic block name');
+    assert.equal(typeof prompt.validateInput, 'function');
+    assert.equal(prompt.validateInput(''), 'Enter a logic block name.');
+    assert.equal(prompt.validateInput('front'), undefined);
+    await waitFor(() => server.calls.some((call) => call.method === 'POST' && new URL(call.url).pathname === '/api/modules/top/logic-blocks'), 'the create request');
+    const create = server.calls.find((call) => call.method === 'POST' && new URL(call.url).pathname === '/api/modules/top/logic-blocks');
+    assert.equal(create.headers['content-type'], 'application/json');
+    assert.deepEqual(JSON.parse(create.body), {
+      name: 'front',
+      parent: null,
+      members: [{ kind: 'instance', name: 'u_named' }, { kind: 'block', name: 'b' }],
+    });
+    await waitFor(() => panel.webview.posted.some((message) => message.type === 'render' && message.graph.logic_blocks?.some((block) => block.name === 'front')), 'the reloaded render');
+    const render = panel.webview.posted.filter((message) => message.type === 'render').at(-1);
+    assert.deepEqual(render.graph.logic_blocks, [{
+      id: 100,
+      name: 'front',
+      parent_id: null,
+      members: [{ kind: 'instance', name: 'u_named' }, { kind: 'block', name: 'b' }],
+    }]);
+    assert.equal(fake.errors.length, 0);
+  } finally {
+    restore();
+  }
+});
+
+test('cancelling the logic block name prompt sends no request', async () => {
+  const { fake, server, restore } = extensionOf({ inputValues: [undefined] });
+  try {
+    await fake.run('liveSchematic.openPreview', 'top');
+    const panel = panelOf(fake);
+    const before = server.calls.length;
+    panel.receive({ type: 'group', parent: null, members: [{ kind: 'instance', name: 'u_named' }] });
+    await waitFor(() => fake.opened.some((entry) => entry.kind === 'input'), 'the prompt opens');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(server.calls.length, before);
+    assert.equal(fake.errors.length, 0);
+    assert.equal(panel.webview.posted.filter((message) => message.type === 'render').length, 1);
+  } finally {
+    restore();
+  }
+});
+
+test('a failed logic block create reports the backend error to the user', async () => {
+  const { fake, server, restore } = extensionOf({ inputValues: ['dup'] });
+  try {
+    await fake.run('liveSchematic.openPreview', 'top');
+    const panel = panelOf(fake);
+    server.failures['POST /api/modules/top/logic-blocks'] = { status: 409, body: { error: 'logic block already exists' } };
+    const before = graphRequests(server, 'top').length;
+    panel.receive({ type: 'group', parent: null, members: [] });
+    await waitFor(() => fake.errors.length === 1, 'the create failure is shown');
+    assert.match(fake.errors[0], /HTTP 409: logic block already exists/);
+    assert.equal(graphRequests(server, 'top').length, before, 'a failed create does not reload the graph');
+  } finally {
+    restore();
+  }
+});
+
+test('a rename message prompts with the current name, patches it and reloads', async () => {
+  const { fake, server, graphs, restore } = extensionOf({ inputValues: ['renamed'] });
+  try {
+    graphs.top.logic_blocks = [{ id: 7, name: 'old', parent_id: null, members: [] }];
+    await fake.run('liveSchematic.openPreview', 'top');
+    const panel = panelOf(fake);
+    panel.receive({ type: 'rename', id: 7, current: 'old' });
+    await waitFor(() => fake.opened.some((entry) => entry.kind === 'input'), 'the rename prompt opens');
+    const prompt = fake.opened.filter((entry) => entry.kind === 'input').at(-1);
+    assert.equal(prompt.title, 'Live Schematic: rename logic block');
+    assert.equal(prompt.prompt, 'New logic block name');
+    assert.equal(prompt.value, 'old');
+    assert.equal(prompt.validateInput(' '), 'Enter a logic block name.');
+    await waitFor(() => server.calls.some((call) => call.method === 'PATCH' && new URL(call.url).pathname === '/api/modules/top/logic-blocks/7'), 'the patch request');
+    const patch = server.calls.find((call) => call.method === 'PATCH' && new URL(call.url).pathname === '/api/modules/top/logic-blocks/7');
+    assert.equal(patch.headers['content-type'], 'application/json');
+    assert.deepEqual(JSON.parse(patch.body), { name: 'renamed' });
+    await waitFor(() => panel.webview.posted.some((message) => message.type === 'render' && message.graph.logic_blocks?.some((block) => block.id === 7 && block.name === 'renamed')), 'the render with the new name');
+    assert.equal(fake.errors.length, 0);
+  } finally {
+    restore();
+  }
+});
+
+test('cancelling a rename sends no request and a failed rename shows an error', async () => {
+  const cancelled = extensionOf({ inputValues: [undefined] });
+  try {
+    cancelled.graphs.top.logic_blocks = [{ id: 7, name: 'old', parent_id: null, members: [] }];
+    await cancelled.fake.run('liveSchematic.openPreview', 'top');
+    const panel = panelOf(cancelled.fake);
+    const before = cancelled.server.calls.length;
+    panel.receive({ type: 'rename', id: 7, current: 'old' });
+    await waitFor(() => cancelled.fake.opened.some((entry) => entry.kind === 'input'), 'the rename prompt opens');
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(cancelled.server.calls.length, before);
+    assert.equal(cancelled.fake.errors.length, 0);
+  } finally {
+    cancelled.restore();
+  }
+
+  const failed = extensionOf({ inputValues: ['new'] });
+  try {
+    failed.graphs.top.logic_blocks = [{ id: 7, name: 'old', parent_id: null, members: [] }];
+    await failed.fake.run('liveSchematic.openPreview', 'top');
+    failed.server.failures['PATCH /api/modules/top/logic-blocks/7'] = { status: 500, body: { error: 'database is locked' } };
+    const panel = panelOf(failed.fake);
+    const before = graphRequests(failed.server, 'top').length;
+    panel.receive({ type: 'rename', id: 7, current: 'old' });
+    await waitFor(() => failed.fake.errors.length === 1, 'the rename failure is shown');
+    assert.match(failed.fake.errors[0], /database is locked/);
+    assert.equal(graphRequests(failed.server, 'top').length, before, 'a failed rename does not reload the graph');
+  } finally {
+    failed.restore();
+  }
+});
+
+test('a remove-members message PUTs the remaining members and reloads without a prompt', async () => {
+  const { fake, server, graphs, restore } = extensionOf();
+  try {
+    graphs.top.logic_blocks = [{
+      id: 7,
+      name: 'alpha',
+      parent_id: null,
+      members: [{ kind: 'instance', name: 'u_named' }, { kind: 'block', name: 'b' }],
+    }];
+    await fake.run('liveSchematic.openPreview', 'top');
+    const panel = panelOf(fake);
+    const before = server.calls.length;
+    const inputs = fake.opened.filter((entry) => entry.kind === 'input').length;
+    panel.receive({ type: 'remove-members', owner: 7, members: [{ kind: 'instance', name: 'u_named' }], box: { x: 300, y: 404 } });
+    await waitFor(() => panel.webview.posted.filter((message) => message.type === 'render').length === 2, 'the reloaded render');
+    const fresh = server.calls.slice(before);
+    assert.deepEqual(fresh.map((call) => `${call.method} ${new URL(call.url).pathname}`), [
+      'GET /api/modules/top/logic-blocks',
+      'PUT /api/modules/top/logic-blocks/7/members',
+      'GET /api/modules/top',
+      'GET /api/modules/leaf',
+    ]);
+    const put = fresh.find((call) => call.method === 'PUT');
+    assert.deepEqual(JSON.parse(put.body), { members: [{ kind: 'block', name: 'b' }] });
+    assert.equal(fake.opened.filter((entry) => entry.kind === 'input').length, inputs, 'remove-members uses no input box');
+    const render = panel.webview.posted.filter((message) => message.type === 'render').at(-1);
+    assert.deepEqual(render.graph.logic_blocks[0].members, [{ kind: 'block', name: 'b' }]);
+    assert.equal(fake.errors.length, 0);
+  } finally {
+    restore();
+  }
+});
+
+test('removing the last member with a box persists the logic block position and reloads', async () => {
+  const { fake, server, graphs, restore } = extensionOf();
+  try {
+    graphs.top.logic_blocks = [{ id: 7, name: 'alpha', parent_id: null, members: [{ kind: 'instance', name: 'u_named' }] }];
+    const stored = {
+      keep: 'yes',
+      'liveSchematic.preview': { version: 1, notes: 'keep', nodes: { 'instance:old': { x: 4, y: 4 } } },
+    };
+    graphs.top.layout = stored;
+    server.layouts.set('top', stored);
+    await fake.run('liveSchematic.openPreview', 'top');
+    const panel = panelOf(fake);
+    const before = server.calls.length;
+    panel.receive({ type: 'remove-members', owner: 7, members: [{ kind: 'instance', name: 'u_named' }], box: { x: 300, y: 404 } });
+    await waitFor(() => panel.webview.posted.filter((message) => message.type === 'render').length === 2, 'the reloaded render');
+    const fresh = server.calls.slice(before);
+    assert.deepEqual(fresh.map((call) => `${call.method} ${new URL(call.url).pathname}`), [
+      'GET /api/modules/top/logic-blocks',
+      'PUT /api/modules/top/logic-blocks/7/members',
+      'GET /api/modules/top/layout',
+      'PUT /api/modules/top/layout',
+      'GET /api/modules/top',
+      'GET /api/modules/leaf',
+    ]);
+    const putMembers = fresh.find((call) => call.method === 'PUT' && call.url.endsWith('/members'));
+    assert.deepEqual(JSON.parse(putMembers.body), { members: [] });
+    const putLayout = fresh.find((call) => call.method === 'PUT' && call.url.endsWith('/layout'));
+    assert.deepEqual(JSON.parse(putLayout.body), {
+      keep: 'yes',
+      'liveSchematic.preview': {
+        version: 1,
+        notes: 'keep',
+        nodes: { 'instance:old': { x: 4, y: 4 } },
+        logicBlocks: { '7': { collapsed: false, x: 300, y: 404 } },
+      },
+    });
+    const render = panel.webview.posted.filter((message) => message.type === 'render').at(-1);
+    assert.deepEqual(render.layout.logicBlocks, { '7': { collapsed: false, x: 300, y: 404 } });
+    assert.deepEqual(render.layout.nodes, { 'instance:old': { x: 4, y: 4 } });
+    assert.ok(panel.webview.posted.some((message) => message.type === 'status' && message.text === 'Layout saved.'));
+    assert.equal(fake.errors.length, 0);
+  } finally {
+    restore();
+  }
+});
+
+test('malformed group, rename and remove messages are ignored without prompts or requests', async () => {
+  const { fake, server, restore } = extensionOf();
+  try {
+    await fake.run('liveSchematic.openPreview', 'top');
+    const panel = panelOf(fake);
+    const before = server.calls.length;
+    const inputs = fake.opened.filter((entry) => entry.kind === 'input').length;
+    for (const message of [
+      { type: 'group', parent: 'x', members: [] },
+      { type: 'group', parent: null, members: [{ kind: 'instance' }] },
+      { type: 'group', parent: null, members: [{ kind: 1, name: 'u' }] },
+      { type: 'group', parent: null, members: 'x' },
+      { type: 'rename', id: '7', current: 'old' },
+      { type: 'rename', id: 7, current: 5 },
+      { type: 'remove-members', owner: '7', members: [] },
+      { type: 'remove-members', owner: 7, members: null },
+      { type: 'remove-members', owner: 7, members: [{ kind: 'block', name: 'b' }], box: { x: 'a', y: 1 } },
+      { type: 'remove-members', owner: 7, members: [{ kind: 'block', name: 'b' }], box: { x: 1 } },
+    ]) {
+      panel.receive(message);
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(server.calls.length, before);
+    assert.equal(fake.opened.filter((entry) => entry.kind === 'input').length, inputs);
+    assert.equal(fake.errors.length, 0);
+    assert.equal(panel.webview.posted.filter((message) => message.type === 'status').length, 0);
   } finally {
     restore();
   }
