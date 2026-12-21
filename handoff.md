@@ -2,9 +2,9 @@
 
 ## 当前状态
 
-后端已支持启动索引、按需解析、嵌套 `-f`/`-v` 文件列表、mtime 过期、rescan 清理、信号分析、参数变体、generate 层级、函数/task 访问、逻辑块单归属与稳定 id、模块变体布局、同步复位、使能、文件列表热重载、宏展开源码映射、重复 RTL 输入诊断，以及端口/线网的可空源码范围和按参数变体查询的模块/实例/端口/线网/功能块源码端点。VS Code 扩展支持模块预览、多选与多选拖动、逻辑块创建/重命名/移出成员、展开框/折叠卡片与边界引脚、拖动布局保存、刷新恢复、托管后端和源码定位；预览支持双击端口、实例、功能块和线网跳转 RTL；已移除图例、端口方向标签、功能块副标题、未解析说明文字、正常布局徽标和 Ready 汇总，拖动不打开属性面板也不触发文本选择，属性面板改为不挤压画布的右侧浮层；预览初始渲染使用布线后的实例摆放更新。
+后端已支持启动索引、按需解析、嵌套 `-f`/`-v` 文件列表、mtime 过期、rescan 清理、信号分析、参数变体、generate 层级、函数/task 访问、逻辑块单归属与稳定 id、首次发布自动创建逻辑块（相邻 assign/always、generate/for 层级、作用域路径+行区间命名）、模块变体布局、同步复位、使能、文件列表热重载、宏展开源码映射、重复 RTL 输入诊断，以及端口/线网的可空源码范围和按参数变体查询的模块/实例/端口/线网/功能块源码端点。VS Code 扩展支持模块预览、多选与多选拖动、逻辑块创建/重命名/移出成员、展开框/折叠卡片与边界引脚、拖动布局保存、刷新恢复、托管后端和源码定位；预览支持双击端口、实例、功能块和线网跳转 RTL；已移除图例、端口方向标签、功能块副标题、未解析说明文字、正常布局徽标和 Ready 汇总，拖动不打开属性面板也不触发文本选择，属性面板改为不挤压画布的右侧浮层；预览初始渲染使用布线后的实例摆放更新。
 
-最近记录：执行代理构建目录 `backend/build/logic-blocks` 与主代理全新构建目录 `backend/build/logic-blocks-lead` 均构建通过（离线复用已下载依赖源），后端全量 CTest **22/22**（含 CoralNPU，无跳过）；前端离线回归 **234/234**；隔离桌面自动化 `verify-desktop` 与 `verify-routes-local` 均全绿（截图标签 `desktop-logic-20261221-095828`、`routes-logic-20261221-095858`），覆盖原有拖动/刷新/源码跳转/路由检查以及真实逻辑块创建、折叠、刷新恢复和展开。人工体验验收仍需补做。详细需求和架构见 [docs/README.md](<docs/README.md>)，扩展安装和前端测试见 [frontend/README.md](<frontend/README.md>)。
+最近记录：执行代理构建目录 `backend/build/auto-logic-exec` 与主代理全新构建目录 `backend/build/auto-logic-lead` 均离线配置/构建通过；修正测试期望后，主代理在全新构建目录复跑后端全量 CTest **23/23**（含 CoralNPU，无跳过，新增 `backend_auto_logic_blocks`）；前端离线回归 **234/234**；隔离桌面自动化使用新后端起 `verify-desktop` 与 `verify-routes-local` 均通过（标签 `desktop-auto-20261221-231536`、`routes-auto-20261221-231608`），桌面夹具在两个相邻 `always_ff` 之间加入空行，避免自动分组干扰原手工分组步骤；真实 `cvfpu.f` 首次发布核对 `fpnew_top` 产生 13 个自动块、`fpnew_fma` 默认变体产生 14 个顶层 assign 组。自动逻辑块设计与验收见 [docs/AUTO_LOGIC_BLOCKS_DESIGN.md](<docs/AUTO_LOGIC_BLOCKS_DESIGN.md>)。人工体验验收仍需补做。详细需求和架构见 [docs/README.md](<docs/README.md>)，扩展安装和前端测试见 [frontend/README.md](<frontend/README.md>)。
 
 ## 接手约束
 
@@ -16,7 +16,7 @@
 - 参数覆盖只选择已发布变体；错误状态码和接口语义以 [docs/BACKEND_ARCHITECTURE.md](<docs/BACKEND_ARCHITECTURE.md>) 为准。
 - 端口和线网的 `source` 可为 `null`；源码端点接受与模块图相同的参数变体查询。无定位时前端显示 warning，不打开文档；无定位不伪造行号。
 - 布局按模块变体保存为完整 JSON 文档，与分析结果解耦；重解析不改写布局，自动坐标不写回文档。前端在 `liveSchematic.preview` 的 `nodes` 保存对象位置，在可选 `logicBlocks`（以稳定整数 id 的十进制字符串为键）保存逻辑块 `collapsed` 与折叠卡片/空块位置 `x`/`y`；`version` 保持 1，未知/非法条目忽略，foreign 文档只读。
-- 逻辑块只由 REST 创建、修改、删除和设置成员，由 SQLite 保存；后端不读取或写回 RTL 注释。一个实例、功能块或逻辑块最多属于一个逻辑块，逻辑块可嵌套；逻辑块整数 id 在重新解析、重新发布和重启后不变且删除后不复用。创建只允许选择同属一个逻辑块或均无归属的集合（可单选），父级自动为共同所属块；`PUT members` 的省略成员提升到当前块父级，`DELETE` 将全部直接成员提升到被删块父级。前端第一版通过头部按钮提供创建、重命名和移出成员；删除逻辑块界面、右键菜单和加入已有同级逻辑块未实现。
+- 逻辑块可由 REST 创建、修改、删除和设置成员，由 SQLite 保存；后端不读取或写回 RTL 注释。模块变体首次发布时自动创建初始逻辑块：模块顶层相邻连续 `assign`（允许空行/注释分隔）与源码行紧邻的同类型 `always*`（不允许空行/注释分隔）在至少 2 个元素时成块；展开的 generate 分支/循环/迭代作用域自底向上合并，成员不少于 2 个成块、1 个提升给父作用域，`for` 产生外层块 + 迭代子块（单元素迭代聚合进外层块）；不按注释分区，端口和线网不入组。自动块名称为 `<作用域路径> @ <文件基名>:<起始行>-<结束行>`，重名追加 ` #2`。自动块只对发布前不存在的 `(module name, parameters)` 变体创建；重新解析/重发布不重建，保留 id、名称和用户修改。自动块与手工块等价，每个实例、功能块或逻辑块最多属于一个逻辑块，逻辑块可嵌套；逻辑块整数 id 在重新解析、重新发布和重启后不变且删除后不复用。创建只允许选择同属一个逻辑块或均无归属的集合（可单选），父级自动为共同所属块；`PUT members` 的省略成员提升到当前块父级，`DELETE` 将全部直接成员提升到被删块父级。前端第一版通过头部按钮提供创建、重命名和移出成员；删除逻辑块界面、右键菜单和加入已有同级逻辑块未实现。
 - 逻辑块前端行为：仅折叠按钮切换；折叠态隐藏内部对象/内部连线并按穿越网络方向生成左输入/右输出边界引脚，展开框自动包围成员；空块显示为可拖动的占位框；`Ctrl/Meta` 点击实例/功能块/逻辑块多选，端口和线网保持单选，多选/逻辑块整体拖动合并为一次 `layout` 消息；框外轮廓变大时（展开、结构变化、成员拖大）同级元素（含顶层端口行）只改 y 做网格最小位移避让并递归传播、写回布局，收缩不回填、纯平移和普通刷新不避让；双击逻辑块无操作，双击成员/端口/线网跳转源码。
 - 布局固定使用统一网格：GRID=8，框左上角 `4+8n`，框宽高为 8 的倍数，引脚/端口中心落在 `8n`；自动层列间距 312、节点最低间距 16，PIN_TOP=44、PIN_ROW=16、ROW_HEIGHT=24。固定坐标是硬约束；展开框内边距 `FRAME_PAD=8`、标题带 `FRAME_TITLE=24`，空块占位 `176×32`，折叠卡片宽 176。布局与拖动坐标允许负值。
 
@@ -36,8 +36,8 @@ npm test
 ```bash
 cd frontend
 node test/desktop/setup.cjs
-node test/desktop/verify-desktop.cjs --backend ../backend/build/logic-blocks-lead/live-schematic-backend --label desktop-$(date +%Y%m%d-%H%M%S)
-node test/desktop/verify-routes-local.cjs --backend ../backend/build/logic-blocks-lead/live-schematic-backend --label routes-$(date +%Y%m%d-%H%M%S)
+node test/desktop/verify-desktop.cjs --backend ../backend/build/auto-logic-lead/live-schematic-backend --label desktop-$(date +%Y%m%d-%H%M%S)
+node test/desktop/verify-routes-local.cjs --backend ../backend/build/auto-logic-lead/live-schematic-backend --label routes-$(date +%Y%m%d-%H%M%S)
 ```
 
 ## 自动布局与布线
@@ -63,6 +63,6 @@ node test/desktop/verify-routes-local.cjs --backend ../backend/build/logic-block
 
 ## 下一步候选
 
-- 人工体验验收（真实项目导入、预览与逻辑块界面仍待补做）。
+- 人工体验验收（真实项目导入、预览与逻辑块/自动逻辑块界面仍待补做）。
 - 前端导出 PNG 和 SVG（复用当前预览图形与样式）。
 - 逻辑块删除按钮、右键菜单、加入已有同级逻辑块，以及重叠固定对象时的路由健壮性。

@@ -12,6 +12,7 @@
 - 发布参数变体并支持按已发布参数映射查询。
 - 通过 REST 管理逻辑块、成员归属和模块变体布局。
 - 逻辑块单归属（`UNIQUE(kind, member_id)`）、稳定整数 id 和 schema 12；支持同级创建/原子初始成员、成员提升、限定父级移动、删除提升和失败回滚。
+- 模块变体首次发布时自动创建初始逻辑块：模块顶层相邻连续 `assign`（允许空行/注释分隔）、相邻同类型 `always*`（不允许空行/注释分隔）、展开的 generate/for 作用域自底向上合并（外层循环块 + 迭代子块、单元素聚合）；自动块按作用域路径 + 文件行区间命名，仅在全新变体创建，重新解析保留 id、名称和用户修改，之后与手工逻辑块等价。
 - 布局保存为与分析结果解耦的模块变体级完整文档。
 - 提供模块和实例的 RTL 源码定位。
 - 提供 VS Code 原理图预览、刷新、拖动布局保存和源码跳转。
@@ -23,9 +24,9 @@
 
 ## 当前验收状态
 
-- 执行代理构建目录 `backend/build/logic-blocks` 与主代理全新构建目录 `backend/build/logic-blocks-lead` 均配置/构建通过（离线复用已下载依赖源），后端全量 CTest 22/22 通过，含 CoralNPU 相关用例且无跳过；输入契约测试 4 项均通过。
-- 前端离线回归最近通过 234/234，新增覆盖逻辑块 REST 客户端、布局文档 `logicBlocks`、宿主消息与错误/取消路径、单归属/多选/多拖、分组按钮、折叠展开及边界引脚、嵌套折叠、空块、递归避让与持久化、只读布局；既有源码定位、拖动、标签/tooltip 和布线检查保持通过。
-- 隔离桌面自动化以最终后端 `backend/build/logic-blocks/live-schematic-backend` 复跑全绿：`verify-desktop` 与 `verify-routes-local` 各约 17 秒，覆盖原有图形/拖动保存/刷新恢复/源码跳转/错误面板/路由检查以及真实创建逻辑块、折叠、刷新恢复和展开；最近截图标签 `desktop-logic-20261221-095828`、`routes-logic-20261221-095858`。人工体验验收待做。
+- 执行代理构建目录 `backend/build/auto-logic-exec` 配置/构建通过（离线复用依赖源）；验证代理修正测试期望后，主代理全新构建目录 `backend/build/auto-logic-lead` 配置/构建通过，后端全量 CTest 23/23 通过，含 CoralNPU 相关用例且无跳过；新增 `backend_auto_logic_blocks` 覆盖相邻 assign/always、generate 条件与循环层级、名称与行区间、首次发布重解析、参数变体隔离和发布失败回滚。
+- 真实项目 `cvfpu.f` 上首次发布结果：`fpnew_top` 产生 13 个自动块（`gen_nanbox_check` 外层 + 4 个 operands 子块、`gen_operation_groups` 外层 + 4 个迭代块、3 个顶层 assign 组）；`fpnew_fma` 默认变体产生 14 个顶层 assign 组（含空行/注释分隔），均与规则一致。
+- 前端离线回归最近通过 234/234；隔离桌面自动化以新后端复跑全绿：`verify-desktop`、`verify-routes-local` 分别通过（标签 `desktop-auto-20261221-231536`、`routes-auto-20261221-231608`），夹具在两个相邻 `always_ff` 之间加入空行以避免自动分组干扰原手工分组步骤。人工体验验收待做。
 
 ## 后续范围
 

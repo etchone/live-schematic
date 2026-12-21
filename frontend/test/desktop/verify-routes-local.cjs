@@ -76,6 +76,7 @@ module demo(input logic clk, rst_n, en, input logic [3:0] d, output logic [3:0] 
         if (!rst_n) q_sync <= '0;
         else if (en) q_sync <= result;
     end
+
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) q_async <= '0;
         else q_async <= result;

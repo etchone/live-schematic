@@ -147,6 +147,10 @@ no network calls.
   members call the backend REST endpoints; the graph is reloaded afterwards.
   Deleting a logic block, a context menu and adding members to an existing
   sibling logic block are not part of this first version.
+- **Automatic logic blocks appear on first publish.** The backend creates
+  initial logic blocks for a new module variant from adjacent assigns, adjacent
+  same-kind `always*` blocks and generate scopes. They are ordinary logic
+  blocks, so the same REST edits, folding and layout rules apply.
 - **Logic block layout lives in the same document.** `logicBlocks` is keyed by
   the logic block's stable integer id, so it survives renames, reparses and
   restarts. Expanded frames are derived from member coordinates; only the
