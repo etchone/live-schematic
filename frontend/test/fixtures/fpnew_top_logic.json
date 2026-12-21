@@ -1,0 +1,1687 @@
+{
+  "name": "fpnew_top",
+  "ports": [
+    {
+      "name": "clk_i",
+      "direction": "input",
+      "bit_width": 1
+    },
+    {
+      "name": "rst_ni",
+      "direction": "input",
+      "bit_width": 1
+    },
+    {
+      "name": "operands_i",
+      "direction": "input",
+      "bit_width": 192
+    },
+    {
+      "name": "rnd_mode_i",
+      "direction": "input",
+      "bit_width": 3
+    },
+    {
+      "name": "op_i",
+      "direction": "input",
+      "bit_width": 4
+    },
+    {
+      "name": "op_mod_i",
+      "direction": "input",
+      "bit_width": 1
+    },
+    {
+      "name": "src_fmt_i",
+      "direction": "input",
+      "bit_width": 3
+    },
+    {
+      "name": "dst_fmt_i",
+      "direction": "input",
+      "bit_width": 3
+    },
+    {
+      "name": "int_fmt_i",
+      "direction": "input",
+      "bit_width": 2
+    },
+    {
+      "name": "vectorial_op_i",
+      "direction": "input",
+      "bit_width": 1
+    },
+    {
+      "name": "tag_i",
+      "direction": "input",
+      "bit_width": 1
+    },
+    {
+      "name": "simd_mask_i",
+      "direction": "input",
+      "bit_width": 8
+    },
+    {
+      "name": "in_valid_i",
+      "direction": "input",
+      "bit_width": 1
+    },
+    {
+      "name": "in_ready_o",
+      "direction": "output",
+      "bit_width": 1
+    },
+    {
+      "name": "flush_i",
+      "direction": "input",
+      "bit_width": 1
+    },
+    {
+      "name": "result_o",
+      "direction": "output",
+      "bit_width": 64
+    },
+    {
+      "name": "status_o",
+      "direction": "output",
+      "bit_width": 5
+    },
+    {
+      "name": "tag_o",
+      "direction": "output",
+      "bit_width": 1
+    },
+    {
+      "name": "out_valid_o",
+      "direction": "output",
+      "bit_width": 1
+    },
+    {
+      "name": "out_ready_i",
+      "direction": "input",
+      "bit_width": 1
+    },
+    {
+      "name": "busy_o",
+      "direction": "output",
+      "bit_width": 1
+    },
+    {
+      "name": "early_valid_o",
+      "direction": "output",
+      "bit_width": 1
+    }
+  ],
+  "instances": [
+    {
+      "name": "gen_operation_groups[0].i_opgroup_block",
+      "target": "fpnew_opgroup_block"
+    },
+    {
+      "name": "gen_operation_groups[1].i_opgroup_block",
+      "target": "fpnew_opgroup_block"
+    },
+    {
+      "name": "gen_operation_groups[2].i_opgroup_block",
+      "target": "fpnew_opgroup_block"
+    },
+    {
+      "name": "gen_operation_groups[3].i_opgroup_block",
+      "target": "fpnew_opgroup_block"
+    },
+    {
+      "name": "i_arbiter",
+      "target": "rr_arb_tree"
+    }
+  ],
+  "nets": [
+    {
+      "name": "clk_i",
+      "bit_width": 1,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "clk_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "clk_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "clk_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "clk_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "i_arbiter",
+          "port": "clk_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "rst_ni",
+      "bit_width": 1,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "rst_ni",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "rst_ni",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "rst_ni",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "rst_ni",
+          "role": "consumer"
+        },
+        {
+          "instance": "i_arbiter",
+          "port": "rst_ni",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "operands_i",
+      "bit_width": 192,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "operands_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "operands_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "operands_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "operands_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "rnd_mode_i",
+      "bit_width": 3,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "rnd_mode_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "rnd_mode_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "rnd_mode_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "rnd_mode_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "op_i",
+      "bit_width": 4,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "op_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "op_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "op_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "op_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "op_mod_i",
+      "bit_width": 1,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "op_mod_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "op_mod_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "op_mod_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "op_mod_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "src_fmt_i",
+      "bit_width": 3,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "src_fmt_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "src_fmt_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "src_fmt_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "src_fmt_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "dst_fmt_i",
+      "bit_width": 3,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "dst_fmt_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "dst_fmt_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "dst_fmt_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "dst_fmt_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "int_fmt_i",
+      "bit_width": 2,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "int_fmt_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "int_fmt_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "int_fmt_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "int_fmt_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "vectorial_op_i",
+      "bit_width": 1,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "vectorial_op_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "vectorial_op_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "vectorial_op_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "vectorial_op_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "tag_i",
+      "bit_width": 1,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "tag_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "tag_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "tag_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "tag_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "simd_mask_i",
+      "bit_width": 8,
+      "endpoints": []
+    },
+    {
+      "name": "in_valid_i",
+      "bit_width": 1,
+      "endpoints": []
+    },
+    {
+      "name": "in_ready_o",
+      "bit_width": 1,
+      "endpoints": []
+    },
+    {
+      "name": "flush_i",
+      "bit_width": 1,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "flush_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "flush_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "flush_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "flush_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "i_arbiter",
+          "port": "flush_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "result_o",
+      "bit_width": 64,
+      "endpoints": []
+    },
+    {
+      "name": "status_o",
+      "bit_width": 5,
+      "endpoints": []
+    },
+    {
+      "name": "tag_o",
+      "bit_width": 1,
+      "endpoints": []
+    },
+    {
+      "name": "out_valid_o",
+      "bit_width": 1,
+      "endpoints": [
+        {
+          "instance": "i_arbiter",
+          "port": "req_o",
+          "role": "driver"
+        }
+      ]
+    },
+    {
+      "name": "out_ready_i",
+      "bit_width": 1,
+      "endpoints": [
+        {
+          "instance": "i_arbiter",
+          "port": "gnt_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "busy_o",
+      "bit_width": 1,
+      "endpoints": []
+    },
+    {
+      "name": "early_valid_o",
+      "bit_width": 1,
+      "endpoints": []
+    },
+    {
+      "name": "opgrp_in_ready",
+      "bit_width": 4,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "in_ready_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "in_ready_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "in_ready_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "in_ready_o",
+          "role": "driver"
+        }
+      ]
+    },
+    {
+      "name": "opgrp_out_valid",
+      "bit_width": 4,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "out_valid_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "out_valid_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "out_valid_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "out_valid_o",
+          "role": "driver"
+        },
+        {
+          "instance": "i_arbiter",
+          "port": "req_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "opgrp_out_ready",
+      "bit_width": 4,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "out_ready_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "out_ready_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "out_ready_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "out_ready_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "i_arbiter",
+          "port": "gnt_o",
+          "role": "driver"
+        }
+      ]
+    },
+    {
+      "name": "opgrp_ext",
+      "bit_width": 4,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "extension_bit_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "extension_bit_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "extension_bit_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "extension_bit_o",
+          "role": "driver"
+        }
+      ]
+    },
+    {
+      "name": "opgrp_busy",
+      "bit_width": 4,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "busy_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "busy_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "busy_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "busy_o",
+          "role": "driver"
+        }
+      ]
+    },
+    {
+      "name": "opgrp_early_valid",
+      "bit_width": 4,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "early_valid_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "early_valid_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "early_valid_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "early_valid_o",
+          "role": "driver"
+        }
+      ]
+    },
+    {
+      "name": "opgrp_outputs",
+      "bit_width": 280,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "result_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "status_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "tag_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "result_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "status_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "tag_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "result_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "status_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "tag_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "result_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "status_o",
+          "role": "driver"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "tag_o",
+          "role": "driver"
+        },
+        {
+          "instance": "i_arbiter",
+          "port": "data_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "aux_pipe",
+      "bit_width": 1,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "aux_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "aux_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "aux_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "aux_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "reg_ena_pipe",
+      "bit_width": 1,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "reg_ena_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "reg_ena_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "reg_ena_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "reg_ena_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "i_arbiter",
+          "port": "gnt_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "is_boxed",
+      "bit_width": 15,
+      "endpoints": []
+    },
+    {
+      "name": "simd_mask",
+      "bit_width": 8,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "simd_mask_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "simd_mask_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "simd_mask_i",
+          "role": "consumer"
+        },
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "simd_mask_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "gen_operation_groups[0].in_valid",
+      "bit_width": 1,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "in_valid_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "gen_operation_groups[0].input_boxed",
+      "bit_width": 15,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[0].i_opgroup_block",
+          "port": "is_boxed_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "gen_operation_groups[1].in_valid",
+      "bit_width": 1,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "in_valid_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "gen_operation_groups[1].input_boxed",
+      "bit_width": 10,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[1].i_opgroup_block",
+          "port": "is_boxed_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "gen_operation_groups[2].in_valid",
+      "bit_width": 1,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "in_valid_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "gen_operation_groups[2].input_boxed",
+      "bit_width": 10,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[2].i_opgroup_block",
+          "port": "is_boxed_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "gen_operation_groups[3].in_valid",
+      "bit_width": 1,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "in_valid_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "gen_operation_groups[3].input_boxed",
+      "bit_width": 15,
+      "endpoints": [
+        {
+          "instance": "gen_operation_groups[3].i_opgroup_block",
+          "port": "is_boxed_i",
+          "role": "consumer"
+        }
+      ]
+    },
+    {
+      "name": "arbiter_output",
+      "bit_width": 70,
+      "endpoints": [
+        {
+          "instance": "i_arbiter",
+          "port": "data_o",
+          "role": "driver"
+        }
+      ]
+    }
+  ],
+  "blocks": [
+    {
+      "name": "assign@8230367944950949394",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "aux_pipe",
+          "role": "write"
+        }
+      ]
+    },
+    {
+      "name": "assign@10624751947522079481",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "reg_ena_pipe",
+          "role": "write"
+        }
+      ]
+    },
+    {
+      "name": "assign@3112648304163515249",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "in_ready_o",
+          "role": "write"
+        },
+        {
+          "net": "in_valid_i",
+          "role": "read"
+        },
+        {
+          "net": "opgrp_in_ready",
+          "role": "read"
+        },
+        {
+          "net": "op_i",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@2846016579093702492",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "is_boxed",
+          "role": "write"
+        },
+        {
+          "net": "vectorial_op_i",
+          "role": "read"
+        },
+        {
+          "net": "operands_i",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@2846016579093702492:2",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "is_boxed",
+          "role": "write"
+        },
+        {
+          "net": "vectorial_op_i",
+          "role": "read"
+        },
+        {
+          "net": "operands_i",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@2846016579093702492:3",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "is_boxed",
+          "role": "write"
+        },
+        {
+          "net": "vectorial_op_i",
+          "role": "read"
+        },
+        {
+          "net": "operands_i",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@15275569360332398246",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "is_boxed",
+          "role": "write"
+        }
+      ]
+    },
+    {
+      "name": "assign@2846016579093702492:4",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "is_boxed",
+          "role": "write"
+        },
+        {
+          "net": "vectorial_op_i",
+          "role": "read"
+        },
+        {
+          "net": "operands_i",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@2846016579093702492:5",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "is_boxed",
+          "role": "write"
+        },
+        {
+          "net": "vectorial_op_i",
+          "role": "read"
+        },
+        {
+          "net": "operands_i",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@2846016579093702492:6",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "is_boxed",
+          "role": "write"
+        },
+        {
+          "net": "vectorial_op_i",
+          "role": "read"
+        },
+        {
+          "net": "operands_i",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@2846016579093702492:7",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "is_boxed",
+          "role": "write"
+        },
+        {
+          "net": "vectorial_op_i",
+          "role": "read"
+        },
+        {
+          "net": "operands_i",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@2846016579093702492:8",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "is_boxed",
+          "role": "write"
+        },
+        {
+          "net": "vectorial_op_i",
+          "role": "read"
+        },
+        {
+          "net": "operands_i",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@2846016579093702492:9",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "is_boxed",
+          "role": "write"
+        },
+        {
+          "net": "vectorial_op_i",
+          "role": "read"
+        },
+        {
+          "net": "operands_i",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@2846016579093702492:10",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "is_boxed",
+          "role": "write"
+        },
+        {
+          "net": "vectorial_op_i",
+          "role": "read"
+        },
+        {
+          "net": "operands_i",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@2846016579093702492:11",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "is_boxed",
+          "role": "write"
+        },
+        {
+          "net": "vectorial_op_i",
+          "role": "read"
+        },
+        {
+          "net": "operands_i",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@2846016579093702492:12",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "is_boxed",
+          "role": "write"
+        },
+        {
+          "net": "vectorial_op_i",
+          "role": "read"
+        },
+        {
+          "net": "operands_i",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@813606847622674749",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "simd_mask",
+          "role": "write"
+        },
+        {
+          "net": "simd_mask_i",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@11257435226292258712",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "gen_operation_groups[0].in_valid",
+          "role": "write"
+        },
+        {
+          "net": "in_valid_i",
+          "role": "read"
+        },
+        {
+          "net": "op_i",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "always_comb@2040916330277210422",
+      "kind": "always_comb",
+      "accesses": [
+        {
+          "net": "gen_operation_groups[0].input_boxed",
+          "role": "write"
+        },
+        {
+          "net": "is_boxed",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@11257435226292258712:2",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "gen_operation_groups[1].in_valid",
+          "role": "write"
+        },
+        {
+          "net": "in_valid_i",
+          "role": "read"
+        },
+        {
+          "net": "op_i",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "always_comb@2040916330277210422:2",
+      "kind": "always_comb",
+      "accesses": [
+        {
+          "net": "gen_operation_groups[1].input_boxed",
+          "role": "write"
+        },
+        {
+          "net": "is_boxed",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@11257435226292258712:3",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "gen_operation_groups[2].in_valid",
+          "role": "write"
+        },
+        {
+          "net": "in_valid_i",
+          "role": "read"
+        },
+        {
+          "net": "op_i",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "always_comb@2040916330277210422:3",
+      "kind": "always_comb",
+      "accesses": [
+        {
+          "net": "gen_operation_groups[2].input_boxed",
+          "role": "write"
+        },
+        {
+          "net": "is_boxed",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@11257435226292258712:4",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "gen_operation_groups[3].in_valid",
+          "role": "write"
+        },
+        {
+          "net": "in_valid_i",
+          "role": "read"
+        },
+        {
+          "net": "op_i",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "always_comb@2040916330277210422:4",
+      "kind": "always_comb",
+      "accesses": [
+        {
+          "net": "gen_operation_groups[3].input_boxed",
+          "role": "write"
+        },
+        {
+          "net": "is_boxed",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@11418896326441171573",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "result_o",
+          "role": "write"
+        },
+        {
+          "net": "arbiter_output",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@6073807763503469477",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "status_o",
+          "role": "write"
+        },
+        {
+          "net": "arbiter_output",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@5704255534531689113",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "tag_o",
+          "role": "write"
+        },
+        {
+          "net": "arbiter_output",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@8963465702950210451",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "early_valid_o",
+          "role": "write"
+        },
+        {
+          "net": "opgrp_early_valid",
+          "role": "read"
+        }
+      ]
+    },
+    {
+      "name": "assign@3890353481680995616",
+      "kind": "assign",
+      "accesses": [
+        {
+          "net": "busy_o",
+          "role": "write"
+        },
+        {
+          "net": "opgrp_busy",
+          "role": "read"
+        }
+      ]
+    }
+  ],
+  "logic_blocks": [
+    {
+      "id": 529,
+      "members": [
+        {
+          "kind": "block",
+          "name": "assign@2846016579093702492"
+        },
+        {
+          "kind": "block",
+          "name": "assign@2846016579093702492:2"
+        },
+        {
+          "kind": "block",
+          "name": "assign@2846016579093702492:3"
+        }
+      ],
+      "name": "gen_nanbox_check[0].check.operands @ fpnew_top.sv:143-145",
+      "parent_id": 533
+    },
+    {
+      "id": 530,
+      "members": [
+        {
+          "kind": "block",
+          "name": "assign@2846016579093702492:4"
+        },
+        {
+          "kind": "block",
+          "name": "assign@2846016579093702492:5"
+        },
+        {
+          "kind": "block",
+          "name": "assign@2846016579093702492:6"
+        }
+      ],
+      "name": "gen_nanbox_check[2].check.operands @ fpnew_top.sv:143-145",
+      "parent_id": 533
+    },
+    {
+      "id": 531,
+      "members": [
+        {
+          "kind": "block",
+          "name": "assign@2846016579093702492:7"
+        },
+        {
+          "kind": "block",
+          "name": "assign@2846016579093702492:8"
+        },
+        {
+          "kind": "block",
+          "name": "assign@2846016579093702492:9"
+        }
+      ],
+      "name": "gen_nanbox_check[3].check.operands @ fpnew_top.sv:143-145",
+      "parent_id": 533
+    },
+    {
+      "id": 532,
+      "members": [
+        {
+          "kind": "block",
+          "name": "assign@2846016579093702492:10"
+        },
+        {
+          "kind": "block",
+          "name": "assign@2846016579093702492:11"
+        },
+        {
+          "kind": "block",
+          "name": "assign@2846016579093702492:12"
+        }
+      ],
+      "name": "gen_nanbox_check[4].check.operands @ fpnew_top.sv:143-145",
+      "parent_id": 533
+    },
+    {
+      "id": 533,
+      "members": [
+        {
+          "kind": "block",
+          "name": "assign@15275569360332398246"
+        },
+        {
+          "kind": "logic_block",
+          "name": "gen_nanbox_check[0].check.operands @ fpnew_top.sv:143-145"
+        },
+        {
+          "kind": "logic_block",
+          "name": "gen_nanbox_check[2].check.operands @ fpnew_top.sv:143-145"
+        },
+        {
+          "kind": "logic_block",
+          "name": "gen_nanbox_check[3].check.operands @ fpnew_top.sv:143-145"
+        },
+        {
+          "kind": "logic_block",
+          "name": "gen_nanbox_check[4].check.operands @ fpnew_top.sv:143-145"
+        }
+      ],
+      "name": "gen_nanbox_check @ fpnew_top.sv:143-148",
+      "parent_id": null
+    },
+    {
+      "id": 534,
+      "members": [
+        {
+          "kind": "block",
+          "name": "assign@11257435226292258712"
+        },
+        {
+          "kind": "block",
+          "name": "always_comb@2040916330277210422"
+        },
+        {
+          "kind": "instance",
+          "name": "gen_operation_groups[0].i_opgroup_block"
+        }
+      ],
+      "name": "gen_operation_groups[0] @ fpnew_top.sv:178-234",
+      "parent_id": 538
+    },
+    {
+      "id": 535,
+      "members": [
+        {
+          "kind": "block",
+          "name": "assign@11257435226292258712:2"
+        },
+        {
+          "kind": "block",
+          "name": "always_comb@2040916330277210422:2"
+        },
+        {
+          "kind": "instance",
+          "name": "gen_operation_groups[1].i_opgroup_block"
+        }
+      ],
+      "name": "gen_operation_groups[1] @ fpnew_top.sv:178-234",
+      "parent_id": 538
+    },
+    {
+      "id": 536,
+      "members": [
+        {
+          "kind": "block",
+          "name": "assign@11257435226292258712:3"
+        },
+        {
+          "kind": "block",
+          "name": "always_comb@2040916330277210422:3"
+        },
+        {
+          "kind": "instance",
+          "name": "gen_operation_groups[2].i_opgroup_block"
+        }
+      ],
+      "name": "gen_operation_groups[2] @ fpnew_top.sv:178-234",
+      "parent_id": 538
+    },
+    {
+      "id": 537,
+      "members": [
+        {
+          "kind": "block",
+          "name": "assign@11257435226292258712:4"
+        },
+        {
+          "kind": "block",
+          "name": "always_comb@2040916330277210422:4"
+        },
+        {
+          "kind": "instance",
+          "name": "gen_operation_groups[3].i_opgroup_block"
+        }
+      ],
+      "name": "gen_operation_groups[3] @ fpnew_top.sv:178-234",
+      "parent_id": 538
+    },
+    {
+      "id": 538,
+      "members": [
+        {
+          "kind": "logic_block",
+          "name": "gen_operation_groups[0] @ fpnew_top.sv:178-234"
+        },
+        {
+          "kind": "logic_block",
+          "name": "gen_operation_groups[1] @ fpnew_top.sv:178-234"
+        },
+        {
+          "kind": "logic_block",
+          "name": "gen_operation_groups[2] @ fpnew_top.sv:178-234"
+        },
+        {
+          "kind": "logic_block",
+          "name": "gen_operation_groups[3] @ fpnew_top.sv:178-234"
+        }
+      ],
+      "name": "gen_operation_groups @ fpnew_top.sv:178-234",
+      "parent_id": null
+    },
+    {
+      "id": 539,
+      "members": [
+        {
+          "kind": "block",
+          "name": "assign@8230367944950949394"
+        },
+        {
+          "kind": "block",
+          "name": "assign@10624751947522079481"
+        }
+      ],
+      "name": "fpnew_top @ fpnew_top.sv:126-127",
+      "parent_id": null
+    },
+    {
+      "id": 540,
+      "members": [
+        {
+          "kind": "block",
+          "name": "assign@11418896326441171573"
+        },
+        {
+          "kind": "block",
+          "name": "assign@6073807763503469477"
+        },
+        {
+          "kind": "block",
+          "name": "assign@5704255534531689113"
+        }
+      ],
+      "name": "fpnew_top @ fpnew_top.sv:279-281",
+      "parent_id": null
+    },
+    {
+      "id": 541,
+      "members": [
+        {
+          "kind": "block",
+          "name": "assign@8963465702950210451"
+        },
+        {
+          "kind": "block",
+          "name": "assign@3890353481680995616"
+        }
+      ],
+      "name": "fpnew_top @ fpnew_top.sv:286-287",
+      "parent_id": null
+    }
+  ]
+}

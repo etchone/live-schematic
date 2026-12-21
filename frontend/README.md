@@ -157,6 +157,11 @@ no network calls.
   collapsed card position and collapse state are stored. A foreign read-only
   document still allows REST logic block edits but never receives layout
   writes; local folds and moves last only for that view.
+- **Automatic layout keeps logic blocks apart.** Blocks are parsed before
+  symbols are placed, so expanded frames, collapsed cards and empty
+  placeholders do not overlap siblings, non-members or port rows; fixed points
+  stay fixed. Wires avoid collapsed cards, empty placeholders and the collapse
+  control of expanded blocks.
 
 ## Layout document
 

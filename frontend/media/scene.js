@@ -452,6 +452,11 @@ function buildScene(graph, options = {}) {
     row.height = ROW_HEIGHT;
   }
   rows.sort((a, b) => (a.direction === b.direction ? byName(a, b) : a.direction === 'input' ? -1 : 1));
+  // Logic block ownership and hierarchy are parsed before placement so the
+  // automatic layout treats blocks as hard constraints. Boundary pins give
+  // every block its reserved collapsed-card height up front.
+  const blockMeta = parseLogicBlocks({ problems }, graph, symbols, rows, nets, feedbackNets);
+  for (const block of blockMeta.blocks) block.cardReserve = boundaryPinsOf(blockMeta, block).cardHeight;
 
   // Cross-layer data edges between symbols. Control pins are deliberately not
   // here, and an edge inside one SCC is feedback rather than a column relation.
@@ -668,6 +673,30 @@ function buildScene(graph, options = {}) {
     spanBest = best.score;
   }
   for (let index = 0; index < layerNumbers.length; ++index) reindex(layerNumbers[index], spanOrders[index]);
+  let rightmost = MARGIN;
+  if (blockMeta.blocks.length) {
+    for (const symbol of symbols) {
+      const at = pointOf(symbol.key);
+      symbol.x = at ? at.x : xOf(symbol.layer);
+      if (at) symbol.y = at.y;
+    }
+    const symbolRight = symbols.reduce((max, symbol) => Math.max(max, symbol.x + symbol.width), MARGIN);
+    const rightX = Math.max(symbolRight, xOf(1)) + GRID * 12;
+    placeLogicBlocks({
+      meta: blockMeta,
+      symbols,
+      rows,
+      options,
+      pointOf,
+      xOf,
+      nodeTop,
+      orders,
+      layerNumbers,
+      rightX,
+    });
+    for (const symbol of symbols) rightmost = Math.max(rightmost, symbol.x + symbol.width);
+    for (const row of rows) rightmost = Math.max(rightmost, row.x + ROW_WIDTH);
+  } else {
   const freeSlot = (x, w, h, own) => {
     let y = nodeTop;
     for (;;) {
@@ -750,7 +779,6 @@ function buildScene(graph, options = {}) {
 
   for (const symbol of symbols) if (!pointOf(symbol.key)) symbol.anchor = { x: symbol.x, y: symbol.y };
 
-  let rightmost = MARGIN;
   for (const symbol of symbols) rightmost = Math.max(rightmost, symbol.x + symbol.width);
   // Leave a full 12-track corridor between the last symbol column and output
   // port rows so every 8 px pin escape has room before reaching the boundary.
@@ -809,6 +837,7 @@ function buildScene(graph, options = {}) {
   }
   for (const row of rows) rightmost = Math.max(rightmost, row.x + ROW_WIDTH);
   for (const row of rows) if (!pointOf(row.key)) row.anchor = { x: row.x, y: row.y };
+  }
   let bottom = MARGIN * 2;
   for (const symbol of symbols) bottom = Math.max(bottom, symbol.y + symbol.height);
   for (const row of rows) bottom = Math.max(bottom, row.y + row.height);
@@ -855,7 +884,7 @@ function buildScene(graph, options = {}) {
     width: rightmost + MARGIN,
     height: bottom + MARGIN,
   };
-  setupLogicBlocks(built, graph, options, nets, feedbackNets, symbols, rows);
+  setupLogicBlocks(built, graph, options, nets, feedbackNets, symbols, rows, blockMeta);
   return built;
 }
 
@@ -867,9 +896,9 @@ function buildScene(graph, options = {}) {
 // encloses them and, while collapsed, the boundary pins of the nets crossing
 // its outline.
 
-function setupLogicBlocks(scene, graph, options, nets, feedbackNets, allSymbols, rows) {
+function setupLogicBlocks(scene, graph, options, nets, feedbackNets, allSymbols, rows, parsedMeta) {
   scene.allSymbols = allSymbols;
-  const meta = parseLogicBlocks(scene, graph, allSymbols, rows, nets, feedbackNets);
+  const meta = parsedMeta ?? parseLogicBlocks(scene, graph, allSymbols, rows, nets, feedbackNets);
   sceneMeta.set(scene, meta);
   scene.logicBlocks = meta.blocks;
   for (const symbol of allSymbols) symbol.logicBlockId = meta.ownerOfSymbol.get(symbol.key) ?? null;
@@ -1091,6 +1120,442 @@ function parseLogicBlocks(scene, graph, allSymbols, rows, nets, feedbackNets) {
   };
 }
 
+// Logic block aware placement. Blocks are resolved before any symbol moves so
+// every automatic frame (or collapsed card / empty placeholder) reserves space
+// up front: sibling blocks never intersect, and non-members and port rows stay
+// outside a block. Blocks without fixed descendants are laid out locally and
+// placed as rigid reserved boxes; blocks with fixed descendants keep those
+// anchors and place their automatic members around them. Fixed symbols, rows
+// and saved card positions are hard obstacles from the start.
+function placeLogicBlocks({ meta, symbols, rows, options, pointOf, xOf, nodeTop, orders, layerNumbers, rightX }) {
+  const layoutEntries = options.logicBlocks && typeof options.logicBlocks === 'object' && !Array.isArray(options.logicBlocks)
+    ? options.logicBlocks
+    : {};
+  const entryOf = (block) => {
+    const entry = layoutEntries[String(block.id)];
+    return entry && typeof entry === 'object' && !Array.isArray(entry) ? entry : null;
+  };
+  const fixedSymbol = new Map();
+  for (const symbol of symbols) {
+    const at = pointOf(symbol.key);
+    if (at) fixedSymbol.set(symbol.key, at);
+  }
+  const fixedRows = new Map();
+  for (const row of rows) {
+    const at = pointOf(row.key);
+    if (at) fixedRows.set(row.key, at);
+  }
+  const fixedBlockBox = new Map();
+  for (const block of meta.blocks) {
+    const entry = entryOf(block);
+    if (!entry || !Number.isFinite(entry.x) || !Number.isFinite(entry.y)) continue;
+    if (block.empty) {
+      const collapsed = entry.collapsed === true;
+      fixedBlockBox.set(block.key, {
+        x: snapPhase(entry.x),
+        y: snapPhase(entry.y),
+        w: EMPTY_BLOCK_WIDTH,
+        h: collapsed ? (block.cardReserve || EMPTY_BLOCK_HEIGHT) : EMPTY_BLOCK_HEIGHT,
+      });
+    } else if (entry.collapsed === true) {
+      fixedBlockBox.set(block.key, {
+        x: snapPhase(entry.x),
+        y: snapPhase(entry.y),
+        w: SYMBOL_WIDTH,
+        h: block.cardReserve,
+      });
+    }
+  }
+  const autoEmptyX = xOf(1);
+  const expandedLeft = new Map();
+  const expandedWidth = new Map();
+  const itemLeft = new Map();
+  const itemRight = new Map();
+  const horizontal = (block) => {
+    if (expandedLeft.has(block.key)) return;
+    if (block.empty) {
+      const fixed = fixedBlockBox.get(block.key);
+      const x = fixed ? fixed.x : autoEmptyX;
+      expandedLeft.set(block.key, x);
+      expandedWidth.set(block.key, EMPTY_BLOCK_WIDTH);
+      itemLeft.set(block.key, x);
+      itemRight.set(block.key, x + EMPTY_BLOCK_WIDTH);
+      return;
+    }
+    let minLeft = Infinity;
+    let maxRight = -Infinity;
+    for (const symbol of meta.directSymbolsOf.get(block.key)) {
+      minLeft = Math.min(minLeft, symbol.x);
+      maxRight = Math.max(maxRight, symbol.x + symbol.width);
+    }
+    for (const child of meta.childrenOf.get(block.key)) {
+      horizontal(child);
+      minLeft = Math.min(minLeft, itemLeft.get(child.key));
+      maxRight = Math.max(maxRight, itemRight.get(child.key));
+    }
+    const left = minLeft - FRAME_PAD;
+    const width = maxRight - minLeft + FRAME_PAD * 2;
+    expandedLeft.set(block.key, left);
+    expandedWidth.set(block.key, width);
+    let unionLeft = left;
+    let unionRight = left + width;
+    const fixed = fixedBlockBox.get(block.key);
+    if (fixed) {
+      unionLeft = Math.min(unionLeft, fixed.x);
+      unionRight = Math.max(unionRight, fixed.x + fixed.w);
+    }
+    itemLeft.set(block.key, unionLeft);
+    itemRight.set(block.key, unionRight);
+  };
+  for (const root of meta.roots) horizontal(root);
+
+  const anchored = new Map();
+  const determineAnchored = (block) => {
+    if (anchored.has(block.key)) return anchored.get(block.key);
+    if (block.empty) {
+      anchored.set(block.key, false);
+      return false;
+    }
+    let anchor = false;
+    for (const symbol of meta.directSymbolsOf.get(block.key)) {
+      if (fixedSymbol.has(symbol.key)) anchor = true;
+    }
+    for (const child of meta.childrenOf.get(block.key)) {
+      if (determineAnchored(child)) anchor = true;
+      if (fixedBlockBox.has(child.key)) anchor = true;
+    }
+    anchored.set(block.key, anchor);
+    return anchor;
+  };
+  for (const root of meta.roots) determineAnchored(root);
+
+  const rankOfSymbol = new Map();
+  for (const layer of layerNumbers) {
+    (orders.get(layer) ?? []).forEach((symbol, index) => {
+      rankOfSymbol.set(symbol.key, { layer, index, key: symbol.key });
+    });
+  }
+  const cmpRank = (a, b) => {
+    if (a.layer !== b.layer) return a.layer < b.layer ? -1 : 1;
+    if (a.index !== b.index) return a.index < b.index ? -1 : 1;
+    return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+  };
+  const blockRank = (block) => {
+    let best = null;
+    for (const key of block.symbolKeys) {
+      const rank = rankOfSymbol.get(key);
+      if (!rank) continue;
+      if (!best || cmpRank(rank, best) < 0) best = rank;
+    }
+    return best ?? { layer: Infinity, index: block.id, key: `logicBlock:${block.id}` };
+  };
+  const itemKey = (block) => `logicFrame:${block.key}`;
+  const emptyReserve = (block) => Math.max(EMPTY_BLOCK_HEIGHT, block.cardReserve || 0);
+  const unionBoxes = (a, b) => {
+    const left = Math.min(a.x, b.x);
+    const top = Math.min(a.y, b.y);
+    const right = Math.max(a.x + a.w, b.x + b.w);
+    const bottom = Math.max(a.y + a.h, b.y + b.h);
+    return { x: left, y: top, w: right - left, h: bottom - top };
+  };
+
+  const taken = [];
+  for (const symbol of symbols) {
+    const at = fixedSymbol.get(symbol.key);
+    if (!at) continue;
+    taken.push({ key: symbol.key, x: at.x, y: at.y, w: symbol.width, h: symbol.height });
+  }
+  for (const row of rows) {
+    const at = fixedRows.get(row.key);
+    if (!at) continue;
+    taken.push({ key: row.key, x: at.x, y: at.y, w: ROW_WIDTH, h: ROW_HEIGHT });
+  }
+  for (const [key, box] of fixedBlockBox) taken.push({ key: `logicFixed:${key}`, x: box.x, y: box.y, w: box.w, h: box.h });
+  const collides = (box, other) => box.x < other.x + other.w && other.x < box.x + box.w
+    && box.y + box.h + SYMBOL_GAP > other.y && other.y + other.h + SYMBOL_GAP > box.y;
+  const slotFrom = (x, w, h, own, start) => {
+    let y = start;
+    for (;;) {
+      const box = { x, y, w, h };
+      let hit = null;
+      for (const other of taken) {
+        if (other.key === own) continue;
+        if (collides(box, other)) {
+          hit = other;
+          break;
+        }
+      }
+      if (!hit) return y;
+      y = phaseUp(hit.y + hit.h + SYMBOL_GAP);
+    }
+  };
+  const localUp = (value) => Math.ceil(value / GRID) * GRID;
+  const compareItems = (a, b) => cmpRank(a.rank, b.rank) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+
+  // A free block has no fixed descendants: its whole expanded footprint is
+  // laid out relative to its frame top and translated to a free global slot.
+  const freeLayouts = new Map();
+  const layoutFree = (block) => {
+    if (freeLayouts.has(block.key)) return freeLayouts.get(block.key);
+    const items = [];
+    for (const symbol of meta.directSymbolsOf.get(block.key)) {
+      items.push({
+        kind: 'symbol',
+        key: symbol.key,
+        symbol,
+        x: symbol.x,
+        w: symbol.width,
+        h: symbol.height,
+        rank: rankOfSymbol.get(symbol.key) ?? { layer: Infinity, index: block.id, key: symbol.key },
+      });
+    }
+    for (const child of meta.childrenOf.get(block.key)) {
+      if (child.empty) {
+        items.push({
+          kind: 'empty',
+          key: itemKey(child),
+          block: child,
+          x: autoEmptyX,
+          w: EMPTY_BLOCK_WIDTH,
+          h: emptyReserve(child),
+          rank: blockRank(child),
+        });
+      } else {
+        const layout = layoutFree(child);
+        items.push({
+          kind: 'block',
+          key: itemKey(child),
+          block: child,
+          x: expandedLeft.get(child.key),
+          w: expandedWidth.get(child.key),
+          h: layout.height,
+          rank: blockRank(child),
+        });
+      }
+    }
+    items.sort(compareItems);
+    const placedBoxes = [];
+    for (const item of items) {
+      let y = FRAME_TOP;
+      for (;;) {
+        const box = { x: item.x, y, w: item.w, h: item.h };
+        const hit = placedBoxes.find((other) => collides(box, other));
+        if (!hit) break;
+        y = localUp(hit.y + hit.h + SYMBOL_GAP);
+      }
+      item.y = y;
+      placedBoxes.push({ x: item.x, y, w: item.w, h: item.h });
+    }
+    let bottom = 0;
+    for (const item of items) bottom = Math.max(bottom, item.y + item.h);
+    const leaves = [];
+    for (const item of items) {
+      if (item.kind === 'symbol') {
+        leaves.push({ kind: 'symbol', symbol: item.symbol, y: item.y });
+      } else if (item.kind === 'empty') {
+        leaves.push({ kind: 'empty', block: item.block, x: item.x, y: item.y });
+      } else {
+        const childLayout = freeLayouts.get(item.block.key);
+        for (const leaf of childLayout.leaves) leaves.push({ ...leaf, y: leaf.y + item.y });
+      }
+    }
+    const layout = { height: Math.max(bottom + FRAME_PAD, block.cardReserve || 0), leaves };
+    freeLayouts.set(block.key, layout);
+    return layout;
+  };
+  const translateFree = (block, frameTop, layout) => {
+    for (const leaf of layout.leaves) {
+      if (leaf.kind === 'symbol') {
+        leaf.symbol.y = frameTop + leaf.y;
+        leaf.symbol.anchor = { x: leaf.symbol.x, y: leaf.symbol.y };
+      } else {
+        leaf.block.x = leaf.x;
+        leaf.block.y = frameTop + leaf.y;
+      }
+    }
+  };
+
+  // A block with fixed descendants keeps the fixed anchors in place and places
+  // every automatic member around them, then reserves the frame that encloses
+  // both fixed and automatic boxes.
+  const itemBoxes = new Map();
+  const layoutAnchored = (block) => {
+    if (itemBoxes.has(block.key)) return itemBoxes.get(block.key);
+    const boxes = [];
+    const children = meta.childrenOf.get(block.key).map((child) => ({ child, rank: blockRank(child) }));
+    children.sort((a, b) => cmpRank(a.rank, b.rank) || a.child.id - b.child.id);
+    for (const { child } of children) {
+      if (child.empty) {
+        const fixed = fixedBlockBox.get(child.key);
+        if (fixed) {
+          boxes.push({ x: fixed.x, y: fixed.y, w: fixed.w, h: fixed.h });
+        } else {
+          const h = emptyReserve(child);
+          const y = slotFrom(autoEmptyX, EMPTY_BLOCK_WIDTH, h, itemKey(child), nodeTop);
+          child.x = autoEmptyX;
+          child.y = y;
+          taken.push({ key: itemKey(child), x: autoEmptyX, y, w: EMPTY_BLOCK_WIDTH, h });
+          boxes.push({ x: autoEmptyX, y, w: EMPTY_BLOCK_WIDTH, h });
+        }
+      } else if (anchored.get(child.key)) {
+        boxes.push(layoutAnchored(child));
+      } else {
+        const layout = layoutFree(child);
+        const y = slotFrom(expandedLeft.get(child.key), expandedWidth.get(child.key), layout.height, itemKey(child), nodeTop);
+        translateFree(child, y, layout);
+        const frame = { x: expandedLeft.get(child.key), y, w: expandedWidth.get(child.key), h: layout.height };
+        taken.push({ key: itemKey(child), x: frame.x, y: frame.y, w: frame.w, h: frame.h });
+        const fixed = fixedBlockBox.get(child.key);
+        const item = fixed ? unionBoxes(frame, fixed) : frame;
+        itemBoxes.set(child.key, item);
+        boxes.push(item);
+      }
+    }
+    const direct = meta.directSymbolsOf.get(block.key).map((symbol) => ({
+      symbol,
+      rank: rankOfSymbol.get(symbol.key) ?? { layer: Infinity, index: block.id, key: symbol.key },
+    }));
+    direct.sort((a, b) => cmpRank(a.rank, b.rank) || (a.symbol.key < b.symbol.key ? -1 : a.symbol.key > b.symbol.key ? 1 : 0));
+    for (const { symbol } of direct) {
+      const fixed = fixedSymbol.get(symbol.key);
+      if (fixed) {
+        boxes.push({ x: fixed.x, y: fixed.y, w: symbol.width, h: symbol.height });
+      } else {
+        const y = slotFrom(symbol.x, symbol.width, symbol.height, symbol.key, nodeTop);
+        symbol.y = y;
+        symbol.anchor = { x: symbol.x, y };
+        taken.push({ key: symbol.key, x: symbol.x, y, w: symbol.width, h: symbol.height });
+        boxes.push({ x: symbol.x, y, w: symbol.width, h: symbol.height });
+      }
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const box of boxes) {
+      minX = Math.min(minX, box.x);
+      minY = Math.min(minY, box.y);
+      maxX = Math.max(maxX, box.x + box.w);
+      maxY = Math.max(maxY, box.y + box.h);
+    }
+    const frame = {
+      x: minX - FRAME_PAD,
+      y: minY - FRAME_TOP,
+      w: maxX - minX + FRAME_PAD * 2,
+      h: Math.max(maxY - minY + FRAME_TOP + FRAME_PAD, block.cardReserve || 0),
+    };
+    taken.push({ key: itemKey(block), x: frame.x, y: frame.y, w: frame.w, h: frame.h });
+    const fixed = fixedBlockBox.get(block.key);
+    const item = fixed ? unionBoxes(frame, fixed) : frame;
+    itemBoxes.set(block.key, item);
+    return item;
+  };
+
+  const anchoredRoots = meta.roots
+    .filter((block) => !block.empty && anchored.get(block.key))
+    .sort((a, b) => cmpRank(blockRank(a), blockRank(b)) || a.id - b.id);
+  for (const block of anchoredRoots) layoutAnchored(block);
+
+  const rootItems = [];
+  for (const symbol of symbols) {
+    if (meta.ownerOfSymbol.has(symbol.key) || fixedSymbol.has(symbol.key)) continue;
+    rootItems.push({
+      kind: 'symbol',
+      key: symbol.key,
+      symbol,
+      x: symbol.x,
+      w: symbol.width,
+      h: symbol.height,
+      rank: rankOfSymbol.get(symbol.key) ?? { layer: Infinity, index: 0, key: symbol.key },
+    });
+  }
+  for (const block of meta.roots) {
+    if (block.empty) {
+      if (fixedBlockBox.has(block.key)) continue;
+      rootItems.push({
+        kind: 'empty',
+        key: itemKey(block),
+        block,
+        x: autoEmptyX,
+        w: EMPTY_BLOCK_WIDTH,
+        h: emptyReserve(block),
+        rank: blockRank(block),
+      });
+      continue;
+    }
+    if (anchored.get(block.key)) continue;
+    const layout = layoutFree(block);
+    rootItems.push({
+      kind: 'block',
+      key: itemKey(block),
+      block,
+      layout,
+      x: expandedLeft.get(block.key),
+      w: expandedWidth.get(block.key),
+      h: layout.height,
+      rank: blockRank(block),
+    });
+  }
+  rootItems.sort(compareItems);
+  const rootFrameTop = phaseUp(MARGIN - FRAME_TOP);
+  for (const item of rootItems) {
+    if (item.kind === 'symbol') {
+      const y = slotFrom(item.x, item.w, item.h, item.key, nodeTop);
+      item.symbol.y = y;
+      item.symbol.anchor = { x: item.x, y };
+      taken.push({ key: item.key, x: item.x, y, w: item.w, h: item.h });
+    } else if (item.kind === 'empty') {
+      const y = slotFrom(item.x, item.w, item.h, item.key, nodeTop);
+      item.block.x = item.x;
+      item.block.y = y;
+      taken.push({ key: item.key, x: item.x, y, w: item.w, h: item.h });
+    } else {
+      const y = slotFrom(item.x, item.w, item.h, item.key, rootFrameTop);
+      translateFree(item.block, y, item.layout);
+      taken.push({ key: item.key, x: item.x, y, w: item.w, h: item.h });
+    }
+  }
+
+  for (const row of rows) {
+    const at = fixedRows.get(row.key);
+    if (!at) continue;
+    row.x = at.x;
+    row.y = at.y;
+    const anchorX = row.direction === 'input' ? MARGIN + PHASE : rightX;
+    row.anchor = { x: anchorX, y: slotFrom(anchorX, ROW_WIDTH, ROW_HEIGHT, row.key, nodeTop) };
+  }
+  for (const direction of ['input', 'output']) {
+    const pending = rows
+      .filter((row) => row.direction === direction && !fixedRows.has(row.key))
+      .map((row) => {
+        const pinYs = [];
+        for (const symbol of symbols) {
+          for (const pin of [...symbol.inPins, ...symbol.controls, ...symbol.outPins]) {
+            if (pin.net === row.net) pinYs.push(symbol.y + pin.dy);
+          }
+        }
+        pinYs.sort((a, b) => a - b);
+        const target = pinYs.length
+          ? snapPhase(pinYs[Math.floor((pinYs.length - 1) / 2)] - ROW_HEIGHT / 2)
+          : nodeTop;
+        return { row, target };
+      });
+    pending.sort((a, b) => a.target - b.target
+      || byName(a.row, b.row)
+      || (a.row.key < b.row.key ? -1 : a.row.key > b.row.key ? 1 : 0));
+    for (const { row, target } of pending) {
+      const x = direction === 'input' ? MARGIN + PHASE : rightX;
+      const y = slotFrom(x, ROW_WIDTH, ROW_HEIGHT, row.key, Math.max(nodeTop, target));
+      row.x = x;
+      row.y = y;
+      row.anchor = { x, y };
+      taken.push({ key: row.key, x, y, w: ROW_WIDTH, h: ROW_HEIGHT });
+    }
+  }
+  for (const symbol of symbols) if (!symbol.anchor) symbol.anchor = { x: symbol.x, y: symbol.y };
+  for (const row of rows) if (!row.anchor) row.anchor = { x: row.x, y: row.y };
+}
+
 function applyLayoutEntries(scene, entries) {
   const meta = sceneMeta.get(scene);
   if (!meta) return;
@@ -1110,15 +1575,7 @@ function applyLayoutEntries(scene, entries) {
   }
 }
 
-function computeBlockPins(meta, block) {
-  if (!block.collapsed) {
-    block.inPins = [];
-    block.outPins = [];
-    block.pins = [];
-    block.controls = [];
-    block.cardHeight = 0;
-    return;
-  }
+function boundaryPinsOf(meta, block) {
   const inside = new Set(meta.descendantSymbolsOf.get(block.key));
   const inputs = [];
   const outputs = [];
@@ -1143,7 +1600,7 @@ function computeBlockPins(meta, block) {
   }
   inputs.sort(byName);
   outputs.sort(byName);
-  block.inPins = inputs.map((net, index) => ({
+  const inPins = inputs.map((net, index) => ({
     name: net.name,
     direction: 'input',
     net: net.name,
@@ -1151,7 +1608,7 @@ function computeBlockPins(meta, block) {
     dx: 0,
     dy: PIN_TOP + index * PIN_ROW,
   }));
-  block.outPins = outputs.map((net, index) => ({
+  const outPins = outputs.map((net, index) => ({
     name: net.name,
     direction: 'output',
     net: net.name,
@@ -1159,9 +1616,29 @@ function computeBlockPins(meta, block) {
     dx: SYMBOL_WIDTH,
     dy: PIN_TOP + index * PIN_ROW,
   }));
-  block.pins = [...block.inPins, ...block.outPins];
+  return {
+    inPins,
+    outPins,
+    pins: [...inPins, ...outPins],
+    cardHeight: Math.ceil((PIN_TOP + Math.max(inPins.length, outPins.length, 1) * PIN_ROW + 12) / GRID) * GRID,
+  };
+}
+
+function computeBlockPins(meta, block) {
+  if (!block.collapsed) {
+    block.inPins = [];
+    block.outPins = [];
+    block.pins = [];
+    block.controls = [];
+    block.cardHeight = 0;
+    return;
+  }
+  const boundary = boundaryPinsOf(meta, block);
+  block.inPins = boundary.inPins;
+  block.outPins = boundary.outPins;
+  block.pins = boundary.pins;
   block.controls = [];
-  block.cardHeight = Math.ceil((PIN_TOP + Math.max(block.inPins.length, block.outPins.length, 1) * PIN_ROW + 12) / GRID) * GRID;
+  block.cardHeight = boundary.cardHeight;
 }
 
 // Recompute everything that depends on folding or on moved boxes: which
@@ -1479,6 +1956,24 @@ function pinPointOf(symbol, pin) {
   return { x: symbol.x + pin.dx, y: symbol.y + pin.dy };
 }
 
+// Obstacles a logic block contributes to routing. A collapsed card and an
+// empty placeholder are solid boxes; an expanded frame leaves its interior
+// open for the members' wires and only reserves the collapse button rectangle
+// (drawn at block.width - 22, 4 with size 16 x 16 in the page), so a wire
+// never covers that control without blocking the wide title band.
+function blockRouteBoxes(blocks) {
+  const boxes = [];
+  for (const block of blocks ?? []) {
+    if (block.hidden) continue;
+    if (block.collapsed || block.empty) {
+      boxes.push({ key: block.key, x: block.x, y: block.y, width: block.width, height: block.height });
+    } else {
+      boxes.push({ key: block.key, x: block.x + block.width - 22, y: block.y + 4, width: 16, height: 16 });
+    }
+  }
+  return boxes;
+}
+
 // Rewrite every wire's driver and consumer points from the boxes as they are,
 // in the scene's own order (symbols, then rows), which is the order the page
 // and the tests compare against. This is what makes a dragged wire and its
@@ -1560,8 +2055,7 @@ function routes(scene) {
   // stub leaves the box outward.
   const boxes = [
     ...symbols.map((symbol) => ({ x: symbol.x, y: symbol.y, width: symbol.width, height: symbol.height })),
-    ...(scene.logicBlocks ?? []).filter((block) => !block.hidden && block.collapsed)
-      .map((block) => ({ x: block.x, y: block.y, width: block.width, height: block.height })),
+    ...blockRouteBoxes(scene.logicBlocks),
     ...rows.map((row) => ({ x: row.x, y: row.y, width: row.width2, height: row.height })),
   ];
   const bucketOf = (value) => Math.round(value / BUCKET);
@@ -2143,6 +2637,108 @@ function layoutValid(scene, nodes) {
   return true;
 }
 
+// The block-aware placement contract, checked on a candidate layout after its
+// frames have been synced: expanded frames enclose their members and visible
+// child blocks, blocks never contain or cut non-members or rows, and unrelated
+// blocks never intersect. With checkCards, room is also required for the card
+// every block would draw if collapsed (and for empty placeholders).
+function blockConstraintsHold(scene, { checkCards = false } = {}) {
+  const meta = sceneMeta.get(scene);
+  if (!meta || !meta.blocks.length) return true;
+  const visibleBlocks = meta.blocks.filter((block) => !block.hidden);
+  const visibleSymbols = scene.symbols ?? [];
+  const symbolByKey = new Map(visibleSymbols.map((symbol) => [symbol.key, symbol]));
+  const intersects = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width
+    && a.y < b.y + b.height && b.y < a.y + a.height;
+  const contains = (outer, inner) => outer.x <= inner.x && outer.y <= inner.y
+    && outer.x + outer.width >= inner.x + inner.width
+    && outer.y + outer.height >= inner.y + inner.height;
+  const boxOfBlock = (block) => (block.collapsed || block.empty
+    ? { x: block.x, y: block.y, width: block.width, height: block.height }
+    : { x: block.frame.x, y: block.frame.y, width: block.frame.width, height: block.frame.height });
+  const ancestorIds = (block) => {
+    const result = [];
+    let parent = block.parentId;
+    while (parent !== null && parent !== undefined) {
+      result.push(parent);
+      const next = meta.blockById.get(String(parent));
+      if (!next) break;
+      parent = next.parentId;
+    }
+    return result;
+  };
+  const related = (a, b) => a === b || ancestorIds(a).includes(b.id) || ancestorIds(b).includes(a.id);
+  for (const block of visibleBlocks) {
+    const box = boxOfBlock(block);
+    for (const symbol of visibleSymbols) {
+      if (block.symbolKeys.includes(symbol.key)) continue;
+      if (intersects(box, { x: symbol.x, y: symbol.y, width: symbol.width, height: symbol.height })) return false;
+    }
+    for (const row of meta.rows) {
+      if (intersects(box, { x: row.x, y: row.y, width: row.width2, height: row.height })) return false;
+    }
+    if (!block.collapsed && !block.empty) {
+      for (const key of block.symbolKeys) {
+        const symbol = symbolByKey.get(key);
+        if (!symbol) continue;
+        if (!contains(box, { x: symbol.x, y: symbol.y, width: symbol.width, height: symbol.height })) return false;
+      }
+      for (const child of visibleBlocks) {
+        if (child === block || !ancestorIds(child).includes(block.id)) continue;
+        if (!contains(box, boxOfBlock(child))) return false;
+      }
+    }
+  }
+  for (let i = 0; i < visibleBlocks.length; i += 1) {
+    for (let j = i + 1; j < visibleBlocks.length; j += 1) {
+      const a = visibleBlocks[i];
+      const b = visibleBlocks[j];
+      if (related(a, b)) continue;
+      if (intersects(boxOfBlock(a), boxOfBlock(b))) return false;
+    }
+  }
+  if (checkCards) {
+    const potential = new Map();
+    for (const block of visibleBlocks) {
+      let box;
+      if (block.empty) {
+        box = {
+          x: block.x,
+          y: block.y,
+          width: SYMBOL_WIDTH,
+          height: Math.max(block.height, block.cardReserve || block.height),
+        };
+      } else if (block.collapsed) {
+        box = boxOfBlock(block);
+      } else {
+        box = {
+          x: block.frame.x,
+          y: block.frame.y,
+          width: SYMBOL_WIDTH,
+          height: Math.max(block.frame.height, block.cardReserve || block.frame.height),
+        };
+      }
+      potential.set(block.key, box);
+    }
+    for (const block of visibleBlocks) {
+      const box = potential.get(block.key);
+      for (const symbol of visibleSymbols) {
+        if (block.symbolKeys.includes(symbol.key)) continue;
+        if (intersects(box, { x: symbol.x, y: symbol.y, width: symbol.width, height: symbol.height })) return false;
+      }
+      for (const row of meta.rows) {
+        if (intersects(box, { x: row.x, y: row.y, width: row.width2, height: row.height })) return false;
+      }
+      for (const other of visibleBlocks) {
+        if (related(block, other)) continue;
+        if (intersects(box, boxOfBlock(other))) return false;
+        if (intersects(box, potential.get(other.key))) return false;
+      }
+    }
+  }
+  return true;
+}
+
 function routeInvariantsHold(scene, entries) {
   const symbols = scene.symbols ?? [];
   const rows = scene.rows ?? [];
@@ -2150,6 +2746,7 @@ function routeInvariantsHold(scene, entries) {
   const boxes = [
     ...symbols.map((symbol) => ({ kind: 'symbol', key: symbol.key, x: symbol.x, y: symbol.y, width: symbol.width, height: symbol.height })),
     ...rows.map((row) => ({ kind: 'row', key: row.key, x: row.x, y: row.y, width: row.width2, height: row.height })),
+    ...blockRouteBoxes(scene.logicBlocks).map((box) => ({ kind: 'block', ...box })),
   ];
   for (let i = 0; i < entries.length; ++i) {
     const entry = entries[i];
@@ -2190,6 +2787,13 @@ function buildLayout(graph, options = {}) {
   const scene = buildScene(graph, { ...options, logicBlocks: {} });
   const meta = sceneMeta.get(scene);
   const hasLogic = Boolean(meta && meta.blocks.length);
+  const hasBlockEntries = hasLogic && options.logicBlocks && typeof options.logicBlocks === 'object'
+    && !Array.isArray(options.logicBlocks)
+    && meta.blocks.some((block) => {
+      const entry = options.logicBlocks[String(block.id)];
+      return entry && typeof entry === 'object' && !Array.isArray(entry);
+    });
+  const finishNeedsRoute = hasBlockEntries || (Array.isArray(options.blocks) && options.blocks.length > 0);
   const finish = (routes) => {
     if (!hasLogic) return { scene, routes, updates: { nodes: {}, logicBlocks: {} } };
     applyLayoutEntries(scene, options.logicBlocks);
@@ -2197,10 +2801,16 @@ function buildLayout(graph, options = {}) {
     const updates = Array.isArray(options.blocks) && options.blocks.length
       ? resolveOverlaps(scene, { blocks: options.blocks })
       : { nodes: {}, logicBlocks: {} };
-    return { scene, routes: api.routes(scene), updates };
+    return { scene, routes: finishNeedsRoute ? api.routes(scene) : routes, updates };
   };
   const baseline = api.routes(scene);
   const baselineBottom = bottomRouteCount(scene, baseline);
+  const fixedBlockPositions = hasLogic && meta.blocks.some((block) => {
+    const entry = options.logicBlocks?.[String(block.id)];
+    return entry && typeof entry === 'object' && Number.isFinite(entry.x) && Number.isFinite(entry.y)
+      && (block.empty || entry.collapsed === true);
+  });
+  if (fixedBlockPositions) return finish(baseline);
   const fixed = options.fixed ?? {};
   const isFixed = (key) => {
     const point = fixed[key];
@@ -2297,12 +2907,22 @@ function buildLayout(graph, options = {}) {
     moved = true;
   }
   if (!moved) return finish(baseline);
+  const width = scene.width;
+  const height = scene.height;
   if (!layoutValid(scene, nodes)) {
     for (const node of nodes) node.item.y = node.y;
     return finish(baseline);
   }
-  const width = scene.width;
-  const height = scene.height;
+  if (hasLogic) {
+    syncScene(scene);
+    if (!blockConstraintsHold(scene, { checkCards: true })) {
+      for (const node of nodes) node.item.y = node.y;
+      syncScene(scene);
+      scene.width = width;
+      scene.height = height;
+      return finish(baseline);
+    }
+  }
   const baselineScore = routeScore(baseline);
   let candidate = null;
   try {
@@ -2315,7 +2935,8 @@ function buildLayout(graph, options = {}) {
     || !routeInvariantsHold(scene, candidate)
     || !scoreBetter(routeScore(candidate), baselineScore)) {
     for (const node of nodes) node.item.y = node.y;
-    refreshWireEnds(scene);
+    if (hasLogic) syncScene(scene);
+    else refreshWireEnds(scene);
     scene.width = width;
     scene.height = height;
     return finish(baseline);

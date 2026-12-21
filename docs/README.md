@@ -12,6 +12,7 @@
 | [ON_DEMAND_ANALYSIS_DESIGN.md](<ON_DEMAND_ANALYSIS_DESIGN.md>) | 已实施 | 按需解析、v list、`-v` 索引、mtime 过期和 rescan 的决策与验收入口。 | 该节点的实现语义改变时。 |
 | [STRUCT_TYPES_DESIGN.md](<STRUCT_TYPES_DESIGN.md>) | 暂缓 | `packed struct` 成员级视图的调研结论和候选方案。 | 恢复该节点或裁定方案时。 |
 | [AUTO_LOGIC_BLOCKS_DESIGN.md](<AUTO_LOGIC_BLOCKS_DESIGN.md>) | 已实施 | 首次解析自动逻辑块的分组规则、命名、发布语义和验收要求。 | 实现语义改变时。 |
+| [BLOCK_AWARE_LAYOUT_DESIGN.md](<BLOCK_AWARE_LAYOUT_DESIGN.md>) | 已实施 | 逻辑块感知自动排版的目标、约束、实现边界和验收要求。 | 实现语义改变时。 |
 
 ## 事实归属
 

@@ -626,8 +626,19 @@ test('a foreign layout stays read-only: local folds and drags never post layout 
 test('a foreign layout still resolves a changed structure on screen only and announces it', () => {
   const { before, after } = renderChangeGraphs();
   const { page: app } = page();
+  // Block-aware automatic placement now separates the two frames on its own,
+  // so fixed points are needed to keep an overlapping sibling for the
+  // membership change to repair. The page still accepts node points in a
+  // foreign layout message and must repair the on-screen overlap without
+  // touching the stored document.
+  const layout = {
+    nodes: { 'block:a': { x: 100, y: 100 }, 'block:b': { x: 100, y: 180 }, 'block:c': { x: 300, y: 100 } },
+    logicBlocks: {},
+    foreign: true,
+    reason: 'unsupported liveSchematic.preview version 2',
+  };
   render(app, before, {
-    layout: { nodes: {}, logicBlocks: {}, foreign: true, reason: 'unsupported liveSchematic.preview version 2' },
+    layout,
   });
   const initial = {
     a: boxOfKey(app, 'logicBlock:1'),
@@ -637,7 +648,7 @@ test('a foreign layout still resolves a changed structure on screen only and ann
   assert.deepEqual(layoutMessages(app), [], 'the first render does not adjust');
   app.posted.length = 0;
   render(app, after, {
-    layout: { nodes: {}, logicBlocks: {}, foreign: true, reason: 'unsupported liveSchematic.preview version 2' },
+    layout,
   });
   assert.deepEqual(layoutMessages(app), [], 'a foreign adjustment posts no layout message');
   assert.equal(app.$('status').textContent, 'Layout adjusted on screen only: the stored layout document is read only.');

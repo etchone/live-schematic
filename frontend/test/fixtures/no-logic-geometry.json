@@ -1,0 +1,1503 @@
+{
+  "description": "No-logic-block layout snapshot: these graphs carry no logic_blocks and must keep the same geometry and routes.",
+  "cases": {
+    "signals": {
+      "base": {
+        "width": 1044,
+        "height": 868,
+        "logicBlocks": 0,
+        "symbols": [
+          {
+            "key": "instance:u_sink",
+            "x": 612,
+            "y": 36,
+            "width": 176,
+            "height": 72,
+            "layer": 2
+          },
+          {
+            "key": "block:always@12290643383460525354",
+            "x": 300,
+            "y": 380,
+            "width": 176,
+            "height": 104,
+            "layer": 1
+          },
+          {
+            "key": "block:always@13853887874010937621",
+            "x": 300,
+            "y": 244,
+            "width": 176,
+            "height": 120,
+            "layer": 1
+          },
+          {
+            "key": "block:always@16108925255468256831",
+            "x": 300,
+            "y": 724,
+            "width": 176,
+            "height": 104,
+            "layer": 1
+          },
+          {
+            "key": "block:always@5028635968005765175",
+            "x": 300,
+            "y": 620,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:always@5227195842697558589",
+            "x": 300,
+            "y": 140,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:always_ff@12509683876659186542",
+            "x": 300,
+            "y": 500,
+            "width": 176,
+            "height": 104,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@6089434014292587876",
+            "x": 300,
+            "y": 36,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          }
+        ],
+        "rows": [
+          {
+            "key": "port:b",
+            "x": 36,
+            "y": 172,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "b"
+          },
+          {
+            "key": "port:c",
+            "x": 36,
+            "y": 292,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "c"
+          },
+          {
+            "key": "port:clear",
+            "x": 36,
+            "y": 812,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "clear"
+          },
+          {
+            "key": "port:clk",
+            "x": 36,
+            "y": 428,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "clk"
+          },
+          {
+            "key": "port:fast_clk",
+            "x": 36,
+            "y": 772,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "fast_clk"
+          },
+          {
+            "key": "port:rst_n",
+            "x": 36,
+            "y": 468,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "rst_n"
+          },
+          {
+            "key": "port:sync_reset",
+            "x": 36,
+            "y": 332,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "sync_reset"
+          },
+          {
+            "key": "port:a",
+            "x": 884,
+            "y": 68,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "a"
+          },
+          {
+            "key": "port:q_async",
+            "x": 884,
+            "y": 412,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "q_async"
+          },
+          {
+            "key": "port:q_comb",
+            "x": 884,
+            "y": 172,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "q_comb"
+          },
+          {
+            "key": "port:q_fast",
+            "x": 884,
+            "y": 756,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "q_fast"
+          },
+          {
+            "key": "port:q_ff",
+            "x": 884,
+            "y": 532,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "q_ff"
+          },
+          {
+            "key": "port:q_neg",
+            "x": 884,
+            "y": 652,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "q_neg"
+          },
+          {
+            "key": "port:q_sync",
+            "x": 884,
+            "y": 276,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "q_sync"
+          }
+        ],
+        "routeDigest": "b894a0bcc379bd09bb9ed1e49c225c18c546ea0bf339ca026f0406295d4b92c7"
+      },
+      "layout": {
+        "width": 1044,
+        "height": 868,
+        "logicBlocks": 0,
+        "symbols": [
+          {
+            "key": "instance:u_sink",
+            "x": 612,
+            "y": 36,
+            "width": 176,
+            "height": 72,
+            "layer": 2
+          },
+          {
+            "key": "block:always@12290643383460525354",
+            "x": 300,
+            "y": 380,
+            "width": 176,
+            "height": 104,
+            "layer": 1
+          },
+          {
+            "key": "block:always@13853887874010937621",
+            "x": 300,
+            "y": 244,
+            "width": 176,
+            "height": 120,
+            "layer": 1
+          },
+          {
+            "key": "block:always@16108925255468256831",
+            "x": 300,
+            "y": 724,
+            "width": 176,
+            "height": 104,
+            "layer": 1
+          },
+          {
+            "key": "block:always@5028635968005765175",
+            "x": 300,
+            "y": 620,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:always@5227195842697558589",
+            "x": 300,
+            "y": 140,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:always_ff@12509683876659186542",
+            "x": 300,
+            "y": 500,
+            "width": 176,
+            "height": 104,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@6089434014292587876",
+            "x": 300,
+            "y": 36,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          }
+        ],
+        "rows": [
+          {
+            "key": "port:b",
+            "x": 36,
+            "y": 172,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "b"
+          },
+          {
+            "key": "port:c",
+            "x": 36,
+            "y": 292,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "c"
+          },
+          {
+            "key": "port:clear",
+            "x": 36,
+            "y": 812,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "clear"
+          },
+          {
+            "key": "port:clk",
+            "x": 36,
+            "y": 428,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "clk"
+          },
+          {
+            "key": "port:fast_clk",
+            "x": 36,
+            "y": 772,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "fast_clk"
+          },
+          {
+            "key": "port:rst_n",
+            "x": 36,
+            "y": 468,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "rst_n"
+          },
+          {
+            "key": "port:sync_reset",
+            "x": 36,
+            "y": 332,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "sync_reset"
+          },
+          {
+            "key": "port:a",
+            "x": 884,
+            "y": 68,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "a"
+          },
+          {
+            "key": "port:q_async",
+            "x": 884,
+            "y": 412,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "q_async"
+          },
+          {
+            "key": "port:q_comb",
+            "x": 884,
+            "y": 172,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "q_comb"
+          },
+          {
+            "key": "port:q_fast",
+            "x": 884,
+            "y": 756,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "q_fast"
+          },
+          {
+            "key": "port:q_ff",
+            "x": 884,
+            "y": 532,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "q_ff"
+          },
+          {
+            "key": "port:q_neg",
+            "x": 884,
+            "y": 652,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "q_neg"
+          },
+          {
+            "key": "port:q_sync",
+            "x": 884,
+            "y": 276,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "q_sync"
+          }
+        ],
+        "routeDigest": "b894a0bcc379bd09bb9ed1e49c225c18c546ea0bf339ca026f0406295d4b92c7",
+        "updates": {
+          "nodes": {},
+          "logicBlocks": {}
+        }
+      }
+    },
+    "top": {
+      "base": {
+        "width": 1356,
+        "height": 140,
+        "logicBlocks": 0,
+        "symbols": [
+          {
+            "key": "instance:u_named",
+            "x": 300,
+            "y": 36,
+            "width": 176,
+            "height": 72,
+            "layer": 1
+          },
+          {
+            "key": "instance:u_positional",
+            "x": 612,
+            "y": 36,
+            "width": 176,
+            "height": 72,
+            "layer": 2
+          },
+          {
+            "key": "instance:u_tail",
+            "x": 924,
+            "y": 36,
+            "width": 176,
+            "height": 72,
+            "layer": 3
+          }
+        ],
+        "rows": [
+          {
+            "key": "port:stimulus",
+            "x": 36,
+            "y": 68,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "stimulus"
+          },
+          {
+            "key": "port:result",
+            "x": 1196,
+            "y": 68,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "result"
+          }
+        ],
+        "routeDigest": "1e1e32dd2c105da81df8299c218f2b7f40b4310e841bc5524e94c5646939d5f9"
+      },
+      "layout": {
+        "width": 1356,
+        "height": 140,
+        "logicBlocks": 0,
+        "symbols": [
+          {
+            "key": "instance:u_named",
+            "x": 300,
+            "y": 36,
+            "width": 176,
+            "height": 72,
+            "layer": 1
+          },
+          {
+            "key": "instance:u_positional",
+            "x": 612,
+            "y": 36,
+            "width": 176,
+            "height": 72,
+            "layer": 2
+          },
+          {
+            "key": "instance:u_tail",
+            "x": 924,
+            "y": 36,
+            "width": 176,
+            "height": 72,
+            "layer": 3
+          }
+        ],
+        "rows": [
+          {
+            "key": "port:stimulus",
+            "x": 36,
+            "y": 68,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "stimulus"
+          },
+          {
+            "key": "port:result",
+            "x": 1196,
+            "y": 68,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "result"
+          }
+        ],
+        "routeDigest": "1e1e32dd2c105da81df8299c218f2b7f40b4310e841bc5524e94c5646939d5f9",
+        "updates": {
+          "nodes": {},
+          "logicBlocks": {}
+        }
+      }
+    },
+    "fpnew_top": {
+      "base": {
+        "width": 1668,
+        "height": 2180,
+        "logicBlocks": 0,
+        "symbols": [
+          {
+            "key": "instance:gen_operation_groups[0].i_opgroup_block",
+            "x": 924,
+            "y": 284,
+            "width": 176,
+            "height": 344,
+            "layer": 3
+          },
+          {
+            "key": "instance:gen_operation_groups[1].i_opgroup_block",
+            "x": 924,
+            "y": 644,
+            "width": 176,
+            "height": 344,
+            "layer": 3
+          },
+          {
+            "key": "instance:gen_operation_groups[2].i_opgroup_block",
+            "x": 924,
+            "y": 1004,
+            "width": 176,
+            "height": 344,
+            "layer": 3
+          },
+          {
+            "key": "instance:gen_operation_groups[3].i_opgroup_block",
+            "x": 924,
+            "y": 1364,
+            "width": 176,
+            "height": 344,
+            "layer": 3
+          },
+          {
+            "key": "instance:i_arbiter",
+            "x": 924,
+            "y": 92,
+            "width": 176,
+            "height": 152,
+            "layer": 3
+          },
+          {
+            "key": "block:always_comb@2040916330277210422",
+            "x": 612,
+            "y": 116,
+            "width": 176,
+            "height": 72,
+            "layer": 2
+          },
+          {
+            "key": "block:always_comb@2040916330277210422:2",
+            "x": 612,
+            "y": 204,
+            "width": 176,
+            "height": 72,
+            "layer": 2
+          },
+          {
+            "key": "block:always_comb@2040916330277210422:3",
+            "x": 612,
+            "y": 292,
+            "width": 176,
+            "height": 72,
+            "layer": 2
+          },
+          {
+            "key": "block:always_comb@2040916330277210422:4",
+            "x": 612,
+            "y": 380,
+            "width": 176,
+            "height": 72,
+            "layer": 2
+          },
+          {
+            "key": "block:assign@10624751947522079481",
+            "x": 300,
+            "y": 1436,
+            "width": 176,
+            "height": 72,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@11257435226292258712",
+            "x": 300,
+            "y": 516,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@11257435226292258712:2",
+            "x": 300,
+            "y": 828,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@11257435226292258712:3",
+            "x": 300,
+            "y": 1244,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@11257435226292258712:4",
+            "x": 300,
+            "y": 1524,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@11418896326441171573",
+            "x": 1236,
+            "y": 116,
+            "width": 176,
+            "height": 72,
+            "layer": 4
+          },
+          {
+            "key": "block:assign@15275569360332398246",
+            "x": 300,
+            "y": 116,
+            "width": 176,
+            "height": 72,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492",
+            "x": 300,
+            "y": 204,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:10",
+            "x": 300,
+            "y": 308,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:11",
+            "x": 300,
+            "y": 412,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:12",
+            "x": 300,
+            "y": 620,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:2",
+            "x": 300,
+            "y": 724,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:3",
+            "x": 300,
+            "y": 932,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:4",
+            "x": 300,
+            "y": 1036,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:5",
+            "x": 300,
+            "y": 1140,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:6",
+            "x": 300,
+            "y": 1716,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:7",
+            "x": 300,
+            "y": 1820,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:8",
+            "x": 300,
+            "y": 1924,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:9",
+            "x": 300,
+            "y": 2028,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@3112648304163515249",
+            "x": 1236,
+            "y": 556,
+            "width": 176,
+            "height": 104,
+            "layer": 4
+          },
+          {
+            "key": "block:assign@3890353481680995616",
+            "x": 1236,
+            "y": 468,
+            "width": 176,
+            "height": 72,
+            "layer": 4
+          },
+          {
+            "key": "block:assign@5704255534531689113",
+            "x": 1236,
+            "y": 204,
+            "width": 176,
+            "height": 72,
+            "layer": 4
+          },
+          {
+            "key": "block:assign@6073807763503469477",
+            "x": 1236,
+            "y": 292,
+            "width": 176,
+            "height": 72,
+            "layer": 4
+          },
+          {
+            "key": "block:assign@813606847622674749",
+            "x": 300,
+            "y": 1348,
+            "width": 176,
+            "height": 72,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@8230367944950949394",
+            "x": 300,
+            "y": 1628,
+            "width": 176,
+            "height": 72,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@8963465702950210451",
+            "x": 1236,
+            "y": 380,
+            "width": 176,
+            "height": 72,
+            "layer": 4
+          }
+        ],
+        "rows": [
+          {
+            "key": "port:clk_i",
+            "x": 36,
+            "y": 1092,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "clk_i"
+          },
+          {
+            "key": "port:dst_fmt_i",
+            "x": 36,
+            "y": 1052,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "dst_fmt_i"
+          },
+          {
+            "key": "port:flush_i",
+            "x": 36,
+            "y": 1012,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "flush_i"
+          },
+          {
+            "key": "port:in_valid_i",
+            "x": 36,
+            "y": 892,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "in_valid_i"
+          },
+          {
+            "key": "port:int_fmt_i",
+            "x": 36,
+            "y": 932,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "int_fmt_i"
+          },
+          {
+            "key": "port:op_i",
+            "x": 36,
+            "y": 972,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "op_i"
+          },
+          {
+            "key": "port:op_mod_i",
+            "x": 36,
+            "y": 852,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "op_mod_i"
+          },
+          {
+            "key": "port:operands_i",
+            "x": 36,
+            "y": 1172,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "operands_i"
+          },
+          {
+            "key": "port:out_ready_i",
+            "x": 36,
+            "y": 156,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "out_ready_i"
+          },
+          {
+            "key": "port:rnd_mode_i",
+            "x": 36,
+            "y": 812,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "rnd_mode_i"
+          },
+          {
+            "key": "port:rst_ni",
+            "x": 36,
+            "y": 772,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "rst_ni"
+          },
+          {
+            "key": "port:simd_mask_i",
+            "x": 36,
+            "y": 1380,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "simd_mask_i"
+          },
+          {
+            "key": "port:src_fmt_i",
+            "x": 36,
+            "y": 732,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "src_fmt_i"
+          },
+          {
+            "key": "port:tag_i",
+            "x": 36,
+            "y": 692,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "tag_i"
+          },
+          {
+            "key": "port:vectorial_op_i",
+            "x": 36,
+            "y": 1132,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "vectorial_op_i"
+          },
+          {
+            "key": "port:busy_o",
+            "x": 1508,
+            "y": 500,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "busy_o"
+          },
+          {
+            "key": "port:early_valid_o",
+            "x": 1508,
+            "y": 412,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "early_valid_o"
+          },
+          {
+            "key": "port:in_ready_o",
+            "x": 1508,
+            "y": 588,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "in_ready_o"
+          },
+          {
+            "key": "port:out_valid_o",
+            "x": 1508,
+            "y": 124,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "out_valid_o"
+          },
+          {
+            "key": "port:result_o",
+            "x": 1508,
+            "y": 164,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "result_o"
+          },
+          {
+            "key": "port:status_o",
+            "x": 1508,
+            "y": 324,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "status_o"
+          },
+          {
+            "key": "port:tag_o",
+            "x": 1508,
+            "y": 236,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "tag_o"
+          }
+        ],
+        "routeDigest": "6681a957f90f5bd21625d6f76aeea876cd370b73b6693920ca3588eb1c2dc0e0"
+      },
+      "layout": {
+        "width": 1668,
+        "height": 2228,
+        "logicBlocks": 0,
+        "symbols": [
+          {
+            "key": "instance:gen_operation_groups[0].i_opgroup_block",
+            "x": 924,
+            "y": 364,
+            "width": 176,
+            "height": 344,
+            "layer": 3
+          },
+          {
+            "key": "instance:gen_operation_groups[1].i_opgroup_block",
+            "x": 924,
+            "y": 724,
+            "width": 176,
+            "height": 344,
+            "layer": 3
+          },
+          {
+            "key": "instance:gen_operation_groups[2].i_opgroup_block",
+            "x": 924,
+            "y": 1084,
+            "width": 176,
+            "height": 344,
+            "layer": 3
+          },
+          {
+            "key": "instance:gen_operation_groups[3].i_opgroup_block",
+            "x": 924,
+            "y": 1444,
+            "width": 176,
+            "height": 344,
+            "layer": 3
+          },
+          {
+            "key": "instance:i_arbiter",
+            "x": 924,
+            "y": 172,
+            "width": 176,
+            "height": 152,
+            "layer": 3
+          },
+          {
+            "key": "block:always_comb@2040916330277210422",
+            "x": 612,
+            "y": 196,
+            "width": 176,
+            "height": 72,
+            "layer": 2
+          },
+          {
+            "key": "block:always_comb@2040916330277210422:2",
+            "x": 612,
+            "y": 284,
+            "width": 176,
+            "height": 72,
+            "layer": 2
+          },
+          {
+            "key": "block:always_comb@2040916330277210422:3",
+            "x": 612,
+            "y": 372,
+            "width": 176,
+            "height": 72,
+            "layer": 2
+          },
+          {
+            "key": "block:always_comb@2040916330277210422:4",
+            "x": 612,
+            "y": 460,
+            "width": 176,
+            "height": 72,
+            "layer": 2
+          },
+          {
+            "key": "block:assign@10624751947522079481",
+            "x": 300,
+            "y": 1516,
+            "width": 176,
+            "height": 72,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@11257435226292258712",
+            "x": 300,
+            "y": 596,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@11257435226292258712:2",
+            "x": 300,
+            "y": 908,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@11257435226292258712:3",
+            "x": 300,
+            "y": 1324,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@11257435226292258712:4",
+            "x": 300,
+            "y": 1604,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@11418896326441171573",
+            "x": 1236,
+            "y": 116,
+            "width": 176,
+            "height": 72,
+            "layer": 4
+          },
+          {
+            "key": "block:assign@15275569360332398246",
+            "x": 300,
+            "y": 196,
+            "width": 176,
+            "height": 72,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492",
+            "x": 300,
+            "y": 284,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:10",
+            "x": 300,
+            "y": 388,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:11",
+            "x": 300,
+            "y": 492,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:12",
+            "x": 300,
+            "y": 700,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:2",
+            "x": 300,
+            "y": 804,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:3",
+            "x": 300,
+            "y": 1012,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:4",
+            "x": 300,
+            "y": 1116,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:5",
+            "x": 300,
+            "y": 1220,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:6",
+            "x": 300,
+            "y": 1796,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:7",
+            "x": 300,
+            "y": 1900,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:8",
+            "x": 300,
+            "y": 2004,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@2846016579093702492:9",
+            "x": 300,
+            "y": 2108,
+            "width": 176,
+            "height": 88,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@3112648304163515249",
+            "x": 1236,
+            "y": 588,
+            "width": 176,
+            "height": 104,
+            "layer": 4
+          },
+          {
+            "key": "block:assign@3890353481680995616",
+            "x": 1236,
+            "y": 468,
+            "width": 176,
+            "height": 72,
+            "layer": 4
+          },
+          {
+            "key": "block:assign@5704255534531689113",
+            "x": 1236,
+            "y": 204,
+            "width": 176,
+            "height": 72,
+            "layer": 4
+          },
+          {
+            "key": "block:assign@6073807763503469477",
+            "x": 1236,
+            "y": 292,
+            "width": 176,
+            "height": 72,
+            "layer": 4
+          },
+          {
+            "key": "block:assign@813606847622674749",
+            "x": 300,
+            "y": 1428,
+            "width": 176,
+            "height": 72,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@8230367944950949394",
+            "x": 300,
+            "y": 1708,
+            "width": 176,
+            "height": 72,
+            "layer": 1
+          },
+          {
+            "key": "block:assign@8963465702950210451",
+            "x": 1236,
+            "y": 380,
+            "width": 176,
+            "height": 72,
+            "layer": 4
+          }
+        ],
+        "rows": [
+          {
+            "key": "port:clk_i",
+            "x": 36,
+            "y": 1092,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "clk_i"
+          },
+          {
+            "key": "port:dst_fmt_i",
+            "x": 36,
+            "y": 1052,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "dst_fmt_i"
+          },
+          {
+            "key": "port:flush_i",
+            "x": 36,
+            "y": 1012,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "flush_i"
+          },
+          {
+            "key": "port:in_valid_i",
+            "x": 36,
+            "y": 892,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "in_valid_i"
+          },
+          {
+            "key": "port:int_fmt_i",
+            "x": 36,
+            "y": 932,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "int_fmt_i"
+          },
+          {
+            "key": "port:op_i",
+            "x": 36,
+            "y": 972,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "op_i"
+          },
+          {
+            "key": "port:op_mod_i",
+            "x": 36,
+            "y": 852,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "op_mod_i"
+          },
+          {
+            "key": "port:operands_i",
+            "x": 36,
+            "y": 1172,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "operands_i"
+          },
+          {
+            "key": "port:out_ready_i",
+            "x": 36,
+            "y": 180,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "out_ready_i"
+          },
+          {
+            "key": "port:rnd_mode_i",
+            "x": 36,
+            "y": 812,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "rnd_mode_i"
+          },
+          {
+            "key": "port:rst_ni",
+            "x": 36,
+            "y": 772,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "rst_ni"
+          },
+          {
+            "key": "port:simd_mask_i",
+            "x": 36,
+            "y": 1380,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "simd_mask_i"
+          },
+          {
+            "key": "port:src_fmt_i",
+            "x": 36,
+            "y": 732,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "src_fmt_i"
+          },
+          {
+            "key": "port:tag_i",
+            "x": 36,
+            "y": 692,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "tag_i"
+          },
+          {
+            "key": "port:vectorial_op_i",
+            "x": 36,
+            "y": 1132,
+            "width": 128,
+            "height": 24,
+            "direction": "input",
+            "net": "vectorial_op_i"
+          },
+          {
+            "key": "port:busy_o",
+            "x": 1508,
+            "y": 500,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "busy_o"
+          },
+          {
+            "key": "port:early_valid_o",
+            "x": 1508,
+            "y": 412,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "early_valid_o"
+          },
+          {
+            "key": "port:in_ready_o",
+            "x": 1508,
+            "y": 588,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "in_ready_o"
+          },
+          {
+            "key": "port:out_valid_o",
+            "x": 1508,
+            "y": 100,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "out_valid_o"
+          },
+          {
+            "key": "port:result_o",
+            "x": 1508,
+            "y": 164,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "result_o"
+          },
+          {
+            "key": "port:status_o",
+            "x": 1508,
+            "y": 324,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "status_o"
+          },
+          {
+            "key": "port:tag_o",
+            "x": 1508,
+            "y": 236,
+            "width": 128,
+            "height": 24,
+            "direction": "output",
+            "net": "tag_o"
+          }
+        ],
+        "routeDigest": "f194595eb8b09585e6316d6fab0c965da1d42f6040c73477fb60e451236c3b12",
+        "updates": {
+          "nodes": {},
+          "logicBlocks": {}
+        }
+      }
+    }
+  }
+}
