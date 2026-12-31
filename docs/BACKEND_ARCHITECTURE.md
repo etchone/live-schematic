@@ -24,7 +24,7 @@ HTTP handler 将单个请求的解析缓冲上限设为 16 MiB。Pistache 按完
 
 启动阶段执行以下操作
 
-1. 解析 v list 及其递归 `-f` 文件，收集普通源码、`-v` 文件、include 目录和宏定义。`-I path`/`-Ipath` 与 `+incdir+` 等价；`-D NAME[=value]`/`-DNAME[=value]` 与 `+define+` 等价。整行 `//` 注释被忽略。`+undefine+NAME[+NAME...]` 与 `+define+` 按宏名归一为最终状态（最后一个操作生效，未知名无操作），分别映射到 Slang 的预定义和 undefine。`` `include`` 先查 `+incdir+`/`-I` 目录，再回退到包含文件所在目录（VCS 语义）。普通源码按 v list 顺序构成一个编译单元（VCS 语义）：文件内 `` `define``/`` `undef`` 对其后文件可见，`$unit` 作用域声明跨文件可见，`+define+`/`-D` 预定义优先于文件内同名 `` `define``；include 头文件单元与 `-v` 文件继承单元末尾的宏状态。
+1. 解析 v list 及其递归 `-f` 文件，收集普通源码、`-v` 文件、include 目录和宏定义。`-I path`/`-Ipath` 与 `+incdir+` 等价；`-D NAME[=value]`/`-DNAME[=value]` 与 `+define+` 等价。整行 `//` 注释和 C/C++ 扩展名条目（DPI 源）被忽略。`+undefine+NAME[+NAME...]` 与 `+define+` 按宏名归一为最终状态（最后一个操作生效，未知名无操作），分别映射到 Slang 的预定义和 undefine。`` `include`` 先查 `+incdir+`/`-I` 目录，再回退到包含文件所在目录（VCS 语义）。普通源码按 v list 顺序构成一个编译单元（VCS 语义）：文件内 `` `define``/`` `undef`` 对其后文件可见，`$unit` 作用域声明跨文件可见，`+define+`/`-D` 预定义优先于文件内同名 `` `define``；`-v` 文件位于普通源码之后。include 文件不单独成编译单元，其文本已随包含它的单元进入设计，模块体内的片段头文件照常解析。
 2. 扫描普通源码中的模块声明并写入 `module_declarations`。
 3. 保存本次解析环境的有效配置。
 4. 打开 HTTP 服务，不 elaborate 任何模块。
