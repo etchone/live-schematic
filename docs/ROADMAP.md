@@ -4,7 +4,7 @@
 
 ## 已交付
 
-- 通过 v list 导入 SystemVerilog 项目，支持嵌套 `-f`、`+incdir+`/`-I`、`+define+`/`-D` 和 `-v`；预览 Refresh 可热重载清单，不重启后端。
+- 通过 v list 导入 SystemVerilog 项目，支持嵌套 `-f`、`+incdir+`/`-I`、`+define+`/`-D`、`-v` 和整行 `//` 注释；普通源码按清单顺序作为一个编译单元解析（VCS 宏语义：`` `define``/`` `undef`` 向后延续，`$unit` 声明跨文件可见，`+define+`/`-D` 优先于同名文件内 `` `define``）；变体依赖记录包含前序源文件；预览 Refresh 可热重载清单，不重启后端。
 - 启动建立普通源码的模块声明索引。模块图在查询时按 top 按需解析并增量发布。
 - 按依赖文件 mtime 检测变体过期，支持头文件和子模块传递依赖。
 - 通过 `POST /api/rescan` 重扫普通源码并清理失去声明的模块分析数据。
@@ -25,7 +25,7 @@
 
 ## 当前验收状态
 
-- 执行代理构建目录 `backend/build/auto-logic-exec` 配置/构建通过（离线复用依赖源）；验证代理修正测试期望后，主代理全新构建目录 `backend/build/auto-logic-lead` 配置/构建通过，后端全量 CTest 23/23 通过，含 CoralNPU 相关用例且无跳过；新增 `backend_auto_logic_blocks` 覆盖相邻 assign/always、generate 条件与循环层级、名称与行区间、首次发布重解析、参数变体隔离和发布失败回滚。
+- 单编译单元与 v list 注释节点：执行代理 `backend/build/single-unit-exec` 与主代理全新目录 `backend/build/single-unit-lead` 均 Release 离线配置/构建通过，后端全量 CTest 各 20 通过 / 0 失败 / 3 跳过（CoralNPU 三个用例因该主机无网络跳过）；`backend_preprocess` 新增 `test_macro_units`（宏延续、顺序、`+define+` 优先、`undef`、头文件、`-v`、`$unit`、前序文件过期），`backend_input_contract` 新增注释行与 `+undefine+` 拒绝用例，`test_reload` 新增仅注释差异的等价清单用例。真实 golden vlst 验证待在有 VCS 环境的主机补做。
 - 真实项目 `cvfpu.f` 上首次发布结果：`fpnew_top` 产生 13 个自动块（`gen_nanbox_check` 外层 + 4 个 operands 子块、`gen_operation_groups` 外层 + 4 个迭代块、3 个顶层 assign 组）；`fpnew_fma` 默认变体产生 14 个顶层 assign 组（含空行/注释分隔），均与规则一致。
 - 前端离线回归最近通过 244/244（新增逻辑块感知排版 10 条用例与真实 fpnew_top/fpnew_fma 自动块 fixture）；隔离桌面自动化以新后端复跑全绿：`verify-desktop`、`verify-routes-local` 分别通过（标签 `desktop-block-lead-20261222-004749`、`routes-block-lead-20261222-004812`），逻辑块手工分组/折叠/Refresh 步骤通过。真实 `fpnew_top`/`fpnew_fma` 初始排版同级框重叠、框包含非成员、框与非成员相交均为 0，路由不变量零违规；`fpnew_top` 画布 1668×3524、`fpnew_fma` 10092×4196。人工体验验收待做。
 
