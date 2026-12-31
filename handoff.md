@@ -2,19 +2,19 @@
 
 ## 当前状态
 
-后端已支持启动索引、按需解析、嵌套 `-f`/`-v` 文件列表、v list 整行 `//` 注释、VCS 单编译单元宏语义、mtime 过期、rescan 清理、信号分析、参数变体、generate 层级、函数/task 访问、逻辑块单归属与稳定 id、首次发布自动创建逻辑块（相邻 assign/always、generate/for 层级、作用域路径+行区间命名）、模块变体布局、同步复位、使能、文件列表热重载、宏展开源码映射、重复 RTL 输入诊断，以及端口/线网的可空源码范围和按参数变体查询的模块/实例/端口/线网/功能块源码端点。VS Code 扩展支持模块预览、多选与多选拖动、逻辑块创建/重命名/移出成员、展开框/折叠卡片与边界引脚、拖动布局保存、刷新恢复、托管后端和源码定位；预览支持双击端口、实例、功能块和线网跳转 RTL；自动排版在放置阶段把逻辑块层级作为硬约束（展开框/折叠卡片/空块占位避让，固定坐标保持，布线避让折叠按钮与空块占位），初始渲染使用块约束和布线感知后的实例摆放；已移除图例、端口方向标签、功能块副标题、未解析说明文字、正常布局徽标和 Ready 汇总，拖动不打开属性面板也不触发文本选择，属性面板改为不挤压画布的右侧浮层。
+后端已支持启动索引、按需解析、嵌套 `-f`/`-v` 文件列表、v list 整行 `//` 注释与 `+undefine+`、VCS 单编译单元宏语义与 incdir 优先的 include 查找、mtime 过期、rescan 清理、信号分析、参数变体、generate 层级、函数/task 访问、逻辑块单归属与稳定 id、首次发布自动创建逻辑块（相邻 assign/always、generate/for 层级、作用域路径+行区间命名）、模块变体布局、同步复位、使能、文件列表热重载、宏展开源码映射、重复 RTL 输入诊断，以及端口/线网的可空源码范围和按参数变体查询的模块/实例/端口/线网/功能块源码端点。VS Code 扩展支持模块预览、多选与多选拖动、逻辑块创建/重命名/移出成员、展开框/折叠卡片与边界引脚、拖动布局保存、刷新恢复、托管后端和源码定位；预览支持双击端口、实例、功能块和线网跳转 RTL；自动排版在放置阶段把逻辑块层级作为硬约束（展开框/折叠卡片/空块占位避让，固定坐标保持，布线避让折叠按钮与空块占位），初始渲染使用块约束和布线感知后的实例摆放；已移除图例、端口方向标签、功能块副标题、未解析说明文字、正常布局徽标和 Ready 汇总，拖动不打开属性面板也不触发文本选择，属性面板改为不挤压画布的右侧浮层。
 
-最近记录：后端单编译单元与 v list 注释节点验收通过，执行代理 `backend/build/single-unit-exec` 与主代理全新目录 `backend/build/single-unit-lead` 均 Release 离线配置/构建通过，后端全量 CTest 各 **20 通过 / 0 失败 / 3 跳过**（CoralNPU 三例因本机无网络跳过）。前端离线回归 **244/244**、隔离桌面自动化 `verify-desktop`/`verify-routes-local`（`desktop-block-lead-20261222-004749`、`routes-block-lead-20261222-004812`）与真实 `cvfpu.f` 排版指标（`fpnew_top` 13 自动块、1668×3524；`fpnew_fma` 14 组、10092×4196；路由不变量零违规）保持 auto-logic 节点结果，本节点未重跑前端。真实 golden vlst 验证待在能访问 CoralNPU 的主机补做。设计与验收见 [docs/AUTO_LOGIC_BLOCKS_DESIGN.md](<docs/AUTO_LOGIC_BLOCKS_DESIGN.md>)、[docs/BLOCK_AWARE_LAYOUT_DESIGN.md](<docs/BLOCK_AWARE_LAYOUT_DESIGN.md>)、[docs/BACKEND_ARCHITECTURE.md](<docs/BACKEND_ARCHITECTURE.md>)。人工体验验收仍需补做。详细需求和架构见 [docs/README.md](<docs/README.md>)，扩展安装和前端测试见 [frontend/README.md](<frontend/README.md>)。
+最近记录：后端单编译单元、v list 注释、incdir 优先与 `+undefine+` 节点验收通过，执行代理 `backend/build/single-unit-exec` 与主代理全新目录 `backend/build/single-unit-lead` 均 Release 离线配置/构建通过，后端全量 CTest 各 **20 通过 / 0 失败 / 3 跳过**（CoralNPU 三例因本机无网络跳过）。前端离线回归 **244/244**、隔离桌面自动化 `verify-desktop`/`verify-routes-local`（`desktop-block-lead-20261222-004749`、`routes-block-lead-20261222-004812`）与真实 `cvfpu.f` 排版指标（`fpnew_top` 13 自动块、1668×3524；`fpnew_fma` 14 组、10092×4196；路由不变量零违规）保持 auto-logic 节点结果，本节点未重跑前端。真实 golden vlst 验证待在能访问 CoralNPU 的主机补做。设计与验收见 [docs/AUTO_LOGIC_BLOCKS_DESIGN.md](<docs/AUTO_LOGIC_BLOCKS_DESIGN.md>)、[docs/BLOCK_AWARE_LAYOUT_DESIGN.md](<docs/BLOCK_AWARE_LAYOUT_DESIGN.md>)、[docs/BACKEND_ARCHITECTURE.md](<docs/BACKEND_ARCHITECTURE.md>)。人工体验验收仍需补做。详细需求和架构见 [docs/README.md](<docs/README.md>)，扩展安装和前端测试见 [frontend/README.md](<frontend/README.md>)。
 
 ## 接手约束
 
 - 后端默认监听 `127.0.0.1:8080`，`--port 0` 输出实际端口。
 - 当前 schema 版本为 12；旧数据库拒绝启动，需删除重建（无历史迁移）。
 - 启动只扫描普通源码的模块声明；首次请求模块时按需解析依赖闭包。`-v` 文件在闭包触达时解析并补录索引。
-- 变体依赖文件 mtime、文件列表、`+incdir+`/`-I` 或 `+define+`/`-D` 变化后，在下次请求时重新计算。
-- v list 整行 `//` 注释被忽略，`+undefine+` 不支持（暂缓）。`` `include`` 先查 `+incdir+`/`-I` 目录，再回退到包含文件所在目录（VCS 语义）。普通源码按清单顺序为一个编译单元：文件内 `` `define``/`` `undef`` 对其后文件可见，`$unit` 声明跨文件可见，`+define+`/`-D` 预定义优先于同名文件内 `` `define``；头文件单元与 `-v` 文件继承单元末尾宏状态。
+- 变体依赖文件 mtime、文件列表、`+incdir+`/`-I`、`+define+`/`-D` 或 `+undefine+` 变化后，在下次请求时重新计算。
+- v list 整行 `//` 注释被忽略；`+define+`/`+undefine+` 按宏名归一为最终状态（最后一个操作生效，未知名无操作）。`` `include`` 先查 `+incdir+`/`-I` 目录，再回退到包含文件所在目录（VCS 语义）。普通源码按清单顺序为一个编译单元：文件内 `` `define``/`` `undef`` 对其后文件可见，`$unit` 声明跨文件可见，`+define+`/`-D` 预定义优先于同名文件内 `` `define``；头文件单元与 `-v` 文件继承单元末尾宏状态。
 - 变体依赖包含 v list 中排在自身源码之前的全部设计源文件（头文件声明的模块依赖全部）；前序文件变化后直接请求其非默认变体会按默认参数重解析，无法复现时 `404`，行与布局保留至 rescan 清理。
-- 本机 `/orange` 用户配额约 300–400 MB：新构建目录只能 `-DCMAKE_BUILD_TYPE=Release`（RelWithDebInfo 需约 2 GB），并用 `-DFETCHCONTENT_FULLY_DISCONNECTED=ON` 与 `-DFETCHCONTENT_SOURCE_DIR_<NAME>=backend/build/_deps/<name>-src`（slang、sqlite、pistache、nlohmann_json、fmt、boost_regex、mimalloc、tomlplusplus）离线配置；无网络时 CoralNPU 三例 SKIP。
+- 构建盘用户配额约 300–400 MB：新构建目录只能 `-DCMAKE_BUILD_TYPE=Release`（RelWithDebInfo 需约 2 GB），并用 `-DFETCHCONTENT_FULLY_DISCONNECTED=ON` 与 `-DFETCHCONTENT_SOURCE_DIR_<NAME>=backend/build/_deps/<name>-src`（slang、sqlite、pistache、nlohmann_json、fmt、boost_regex、mimalloc、tomlplusplus）离线配置；无网络时 CoralNPU 三例 SKIP。
 - 解析发布在单个事务内完成；解析或写库失败时保留上一次成功提交的数据。
 - 参数覆盖只选择已发布变体；错误状态码和接口语义以 [docs/BACKEND_ARCHITECTURE.md](<docs/BACKEND_ARCHITECTURE.md>) 为准。
 - 端口和线网的 `source` 可为 `null`；源码端点接受与模块图相同的参数变体查询。无定位时前端显示 warning，不打开文档；无定位不伪造行号。
@@ -60,7 +60,7 @@ node test/desktop/verify-routes-local.cjs --backend ../backend/build/auto-logic-
 ## 已知待确认事项
 
 - 端口排序、布局版本检查、并发写入、孤儿对象清理和子模块展开上下文仍未裁定。
-- `+undefine+` 支持暂缓；直接请求过期非默认变体时是否从实例化父模块重试。
+- 直接请求过期非默认变体时是否从实例化父模块重试。
 - 真实 golden vlst（`rvv_backend_mul_unit_mul8` 等依赖跨文件宏的文件）验证待在能访问 CoralNPU 的主机补做。
 - 逻辑块删除界面、右键菜单和“加入已有同级逻辑块”尚未实现；自由拖动使框重叠到其他引脚/端口时，路由仍可能报 `net ... has no clear route`（既有通用限制，新增折叠卡片/自由拖动可能触发），待单独处理。
 - 列高平衡或更紧凑的块约束带宽分配尚未实现（当前块约束排版使大型模块画布高度/线长增加）；是否另立任务待确认。
